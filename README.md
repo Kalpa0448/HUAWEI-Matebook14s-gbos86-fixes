@@ -1,9 +1,12 @@
-# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 无声修复
+# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集：声音 + 存储持久化
 
 给 HUAWEI MateBook 14s（HKF-WXX / M1010，Conexant HDA codec `0x14f11f87`）在 **gbOS86**
-（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）上恢复扬声器声音的完整方案。
+（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）上的两个修复：
 
-修复后的状态：开机后自动生效，系统有声音（扬声器），无需手动运行任何脚本。
+1. **声音**：恢复扬声器输出（内核 + codec verb 脚本）
+2. **存储持久化**：`/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据
+
+修复后：开机自动生效，有声音、数据也在硬盘上，无需手动运行任何脚本。
 
 ---
 
@@ -24,6 +27,7 @@ sudo bash install.sh
 3. 安装 `gbos/audio-fix.sh` + `hda-verb-static`
 4. 给 `hook.sh` 加上开机服务 `gbos_hdafix`
 5. 换上带 `snd_intel_dspcfg.dsp_driver=1` 的内核（`kernel/BOOTX64.EFI`）
+6. 如果 `hook.sh` 里没有 `FROM=nvme` 且存在 `GBOS_DATA` 分区，补上 `/data` 持久化（见第 9 节）
 
 完成后重启 → GRUB 选 gbOS86 → 放歌，应该有声音了。
 
@@ -227,3 +231,76 @@ gbos/hook.sh.patch         # hook.sh → gbos.rc 增加 gbos_hdafix 服务
 gbos/hda-verb-static       # x86_64 静态 hda-verb
 diagnostics/hda-test*.sh   # 排查用测试脚本（hda-volume-test / hda-test2/3/4）
 ```
+
+## 9. 存储持久化：`/data` 放硬盘（`FROM=nvme`）
+
+### 现象
+
+gbOS86 **默认把 `/data` 放在内存（tmpfs）里**：每次重启后所有应用数据、设置、下载的东西全部消失，
+而且内存被占掉几 GB。stage0 日志里能看到：
+
+```
+gbos-stage0: data/metadata: tmpfs (not persistent)
+```
+
+### 原理
+
+`GBOSSYS/gbos/hook.sh` 是 stage0 在 `switch_root` 前 source 的脚本，里面可以设变量 `FROM`。
+stage0 根据 `FROM` 决定 `/data` 和 `metadata` 用哪个块设备：
+
+- `FROM` 不设 → tmpfs（内存）
+- `FROM=nvme` → 按标签找 **`GBOS_DATA`** 分区（ext4）当 `/data`，
+  `GBOSSYS/gbos/metadata.img` 挂到 `/dev/loop8` 当 metadata
+
+成功时会看到：
+
+```
+gbos-stage0: data partition: /dev/nvme0n1p3 (found by label)
+gbos-stage0: metadata: ext4 /dev/loop8
+gbos-stage0: data: ext4 /dev/nvme0n1p3 (430.9G free)
+```
+
+### 需要的前置条件
+
+硬盘上要有一个 **ext4** 分区，标签为 **`GBOS_DATA`**（本机是 `/dev/nvme0n1p3`，456 GB）。
+没有的话可以用 GParted / `parted` + `mkfs.ext4 -L GBOS_DATA` 从空闲空间建一个。
+（**注意：格式化会清空那个分区原来的内容，先确认分区是空/不重要的。**）
+
+```bash
+sudo mkfs.ext4 -L GBOS_DATA /dev/nvme0n1p3   # 举例，先确认设备名！
+```
+
+### 手动加（install.sh 会自动做）
+
+在 `GBOSSYS/gbos/hook.sh` 里、`# Library patches` 那行注释**之前**插入：
+
+```sh
+# --- 让 stage0 用 NVMe 上的持久化 data（GBOS_DATA）+ metadata.img ---
+# stage0 通过变量 FROM 判断要不要挂持久化分区（FROM=nvme），否则它用 tmpfs。
+if [ -f "$G/metadata.img" ]; then
+  [ -e /dev/loop8 ] || mknod -m 600 /dev/loop8 b 7 8 2>/dev/null
+  losetup /dev/loop8 "$G/metadata.img" 2>/dev/null && log "hook: metadata.img attached on /dev/loop8"
+fi
+FROM=nvme
+log "hook: FROM=nvme (persistent /data on GBOS_DATA)"
+```
+
+（`$G` 是 stage0 已经设好的变量 = `/gbos/gbos`；`log` 也是 stage0 提供的函数。）
+
+### ⚠️ 和声音修复一样：gbOS 更新会覆盖
+
+gbOS86 更新会把 `hook.sh` 换回原版（`FROM=nvme` 也会丢）。
+更新后重新运行 `sudo bash install.sh` 即可同时恢复声音 + 存储持久化。
+
+### 验证
+
+重启进 gbOS 后看 `/postinstall/gbos/logs/boot-N/stage0-dmesg.txt`：
+
+```bash
+grep -E "data:|metadata:|FROM=nvme" /postinstall/gbos/logs/boot-N/stage0-dmesg.txt
+# 应看到：
+# gbos-stage0: metadata: ext4 /dev/loop8
+# gbos-stage0: data: ext4 /dev/nvme0n1p3 (430.9G free)
+```
+
+或直接看 `/data` 会不会重启后保留文件。

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 声音修复 一键安装脚本
+#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化）一键安装脚本
 #
 #  用法（在 Ubuntu / 任意能访问硬盘的 Linux 里，要有 root 权限）：
 #      sudo bash install.sh
@@ -15,6 +15,7 @@
 #    3. 把 audio-fix.sh + hda-verb-static 放进 GBOSSYS/gbos/
 #    4. 给 GBOSSYS/gbos/hook.sh 打补丁（加开机服务 gbos_hdafix）
 #    5. 把带 dsp_driver=1 的内核放进 ESP 的 EFI/gbos86/BOOTX64.EFI
+#    6. 补上 FROM=nvme（如果没设且硬盘有 GBOS_DATA 分区）→ /data 放硬盘，不再放内存
 # ============================================================
 set -euo pipefail
 

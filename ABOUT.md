@@ -2,7 +2,10 @@
 
 ## 一句话
 
-**在华为 MateBook 14s 上装了 gbOS86 之后没有声音？这个项目就是用来把声音修好的。**
+**在华为 MateBook 14s 上装了 gbOS86 之后没有声音、或者一重启东西全没了？这个项目一次把这两个问题都修好。**
+
+- 🔊 **声音**：让扬声器出声
+- 💾 **存储**：让 `/data` 存到硬盘上，重启不丢数据（gbOS86 默认把 `/data` 放在内存里）
 
 ## 为什么没有声音
 
@@ -16,6 +19,12 @@
 另外 gbOS86 默认用的声音驱动（SOF）在这台机器上也不出声，
 换成老的驱动（`snd_hda_intel`）就没问题了。
 
+## 为什么重启后东西都没了
+
+gbOS86 **默认把用户数据（`/data`）放在内存里（tmpfs）** —— 内存一断电就没了，所以每次重启
+你装的应用、设置、下载的东西都会消失。
+修法：让系统改用硬盘上的 `GBOS_DATA` 分区（脚本会自动检测并设置）。
+
 ## 这个项目做了什么
 
 | 改什么 | 干什么 | 为什么 |
@@ -23,6 +32,7 @@
 | 换内核 | 把 ESP 分区里的 `BOOTX64.EFI` 换成重新编的内核 | 打开直接把"音量"写进硬件的通道（hwdep），并让系统用老的声音驱动 |
 | 加脚本 | 往 GBOSSYS 分区放 `gbos/audio-fix.sh` | 开机后自动把那几步"特殊设置"设好，并每秒把音量顶住（不然系统会把音量清零）|
 | 改启动脚本 | `gbos/hook.sh` 加一个 `gbos_hdafix` 服务 | 让上面那个脚本每次开机自动运行，不用手动点 |
+| 改启动脚本 | `hook.sh` 里加 `FROM=nvme` | 让 `/data` 用硬盘上的 `GBOS_DATA` 分区，重启不丢数据 |
 
 **只影响 gbOS86，不会动你 Ubuntu 里的东西**（Ubuntu 上声音是好好的）。
 不改手机、不改 BIOS、不联网。
@@ -39,7 +49,7 @@
 
    （会问你要 Ubuntu 的登录密码，输入时屏幕不显示星号，输完按回车就行）
 4. 看到 `[gbos-audio] 完成！` 之后重启电脑，在启动菜单里选 **gbOS86 (Googlebook OS)**，
-   进去以后放首歌试试。
+   进去以后：放首歌试试有没有声音；装个 App 再重启一下，看数据还在不在。
 
 实在不会操作命令行，也可以直接看仓库里的文件，让懂电脑的朋友照着 `README.md` 手动弄，
 改动只有三个文件。
@@ -79,13 +89,22 @@ legacy HDA driver) plus a boot service that sets the codec's Huawei-specific
 GPIO/EAPD/connection-select verbs and keeps the amplifier volume at max via
 `hda-verb` (working around an HDA regmap cache bug).
 
+Two fixes for gbOS86 on a HUAWEI MateBook 14s (HKF-WXX):
+
+1. **Sound** — speaker works out of the box.
+2. **Persistent storage** — `/data` lives on the `GBOS_DATA` ext4 partition instead of RAM (tmpfs),
+   so apps/settings survive reboots.
+
 Install from your Ubuntu installation:
 
 ```bash
 sudo bash install.sh
 ```
 
-Then reboot into gbOS86 — sound should work out of the box.
+Then reboot into gbOS86 — sound works and `/data` is on disk.
+
+> After a gbOS86 system update (which restores `hook.sh` and `BOOTX64.EFI`), just run
+> `sudo bash install.sh` again to re-apply both fixes.
 An automatic backup is created in `~/gbos-audio-backup-<date>/` for rollback.
 
 Only for MateBook 14s (HKF-WXX). Tested on gbOS86 kernel `6.18.21-gbos-whl`.
