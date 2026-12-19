@@ -1,261 +1,276 @@
-# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集：声音 + 存储持久化
+# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 fix pack: sound + persistent storage
 
-给 HUAWEI MateBook 14s（HKF-WXX / M1010，Conexant HDA codec `0x14f11f87`）在 **gbOS86**
-（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）上的两个修复：
+Two fixes for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x14f11f87`)
+running **gbOS86** (Googlebook OS, Android 17 x86_64, kernel `6.18.21-gbos-whl`):
 
-1. **声音**：恢复扬声器输出（内核 + codec verb 脚本）
-2. **存储持久化**：`/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据
+1. **Sound** — restore speaker output (kernel + codec verb script)
+2. **Persistent storage** — move `/data` from RAM (tmpfs) to an on-disk `GBOS_DATA` partition,
+   so data survives reboots
 
-修复后：开机自动生效，有声音、数据也在硬盘上，无需手动运行任何脚本。
+After installation: everything happens automatically at boot. You get sound, and `/data` is
+on the SSD — no manual scripts needed.
 
-🌐 **English documentation: [README.en.md](README.en.md)**
+🌐 **中文文档: [README.zh-CN.md](README.zh-CN.md)**
 
 ---
 
-## 🚀 一键安装（推荐）
+## 🚀 One-click install (recommended)
 
-不熟悉命令行的话先看 [ABOUT.md](ABOUT.md)（大白话说明）。
+New to the command line? See [ABOUT.md](ABOUT.md) (Chinese, plain language).
 
-用 Ubuntu（或任何能读写硬盘的 Linux）开机，下载本仓库解压后：
+Boot into Ubuntu (or any Linux that can access the disk), download this repo and unzip it:
 
 ```bash
-cd  HUAWEI-Matebook14s-gbos86-fixes   # 换名字的话就是解压出来的那个文件夹
+cd  HUAWEI-Matebook14s-gbos86-fixes   # or whatever folder you unzipped to
 sudo bash install.sh
 ```
 
-脚本会自动：
-1. 找到 GBOSSYS 分区和 EFI 分区
-2. 备份原来的 `hook.sh` 和 `BOOTX64.EFI` 到 `~/gbos-audio-backup-<日期>/`
-3. 安装 `gbos/audio-fix.sh` + `hda-verb-static`
-4. 给 `hook.sh` 加上开机服务 `gbos_hdafix`
-5. 换上带 `snd_intel_dspcfg.dsp_driver=1` 的内核（`kernel/BOOTX64.EFI`）
-6. 如果 `hook.sh` 里没有 `FROM=nvme` 且存在 `GBOS_DATA` 分区，补上 `/data` 持久化（见第 9 节）
+What the script does automatically:
+1. Locates the GBOSSYS partition and the EFI partition
+2. Backs up your current `hook.sh` and `BOOTX64.EFI` to `~/gbos-audio-backup-<date>/`
+3. Installs `gbos/audio-fix.sh` + `hda-verb-static`
+4. Adds the boot service `gbos_hdafix` to `hook.sh`
+5. Replaces the kernel with one carrying `snd_intel_dspcfg.dsp_driver=1` (`kernel/BOOTX64.EFI`)
+6. Adds `FROM=nvme` to `hook.sh` if missing and a `GBOS_DATA` partition exists (see section 9)
 
-完成后重启 → GRUB 选 gbOS86 → 放歌，应该有声音了。
+Then reboot → pick gbOS86 in GRUB → play a song — you should have sound.
 
-> ⚠️ **gbOS86 系统更新（Update）之后**：更新会覆盖 `hook.sh` 和 `BOOTX64.EFI`，
-> 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复和 `/data` 持久化（`FROM=nvme`）。
+> ⚠️ **After a gbOS86 system update**: an update overwrites `hook.sh` and `BOOTX64.EFI`.
+> Simply run `sudo bash install.sh` again — it restores both the sound fix and
+> `/data` persistence (`FROM=nvme`).
 
-参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）。
+Options: `--force` (continue even if the machine model doesn't match),
+`--no-kernel` (install only the codec fix, keep the current kernel).
 
-下面第 4 节是手动安装步骤，供想了解细节的人参考。
+Section 4 below has the manual steps for people who want the details.
 
 ---
 
-## 1. 现象
+## 1. Symptoms
 
-- gbOS86 播放音乐时：HAL 正常打开 PCM（`hw:0,0` 48 kHz 立体声）、日志有 `Apply path: Speaker`、
-  数据在送，但**没有任何声音**。
-- `codec#0` 里 `Speaker Playback Volume` / `Headphone Playback Volume` 的 `Amp-Out vals`
-  始终是 `[0x00 0x00]`（音量 0），手动用 kcontrol / mixer_paths 改也没用。
-- kprobe：`snd_hda_mixer_amp_volume_put` → `snd_hdac_regmap_update_raw(mask=0x7f, val=0x27)`
-  返回 0（regmap 缓存判"无变化"→ 根本不发 HDA verb）→ **内核 regmap 缓存与硬件不同步**。
+- Playing music in gbOS86: the HAL opens the PCM fine (`hw:0,0`, 48 kHz stereo), the log shows
+  `Apply path: Speaker`, data is flowing — but **no sound at all**.
+- In `codec#0`, `Speaker Playback Volume` / `Headphone Playback Volume` `Amp-Out vals`
+  is always `[0x00 0x00]` (volume 0). Editing kcontrols or `mixer_paths.xml` doesn't help.
+- kprobe: `snd_hda_mixer_amp_volume_put` → `snd_hdac_regmap_update_raw(mask=0x7f, val=0x27)`
+  returns 0 (the regmap cache says "no change" → no HDA verb is ever sent)
+  → **the kernel's regmap cache is out of sync with the hardware**.
 
-## 2. 根因（三个叠加）
+## 2. Root cause (three things stacked)
 
-### 2.1 HDA regmap 缓存不同步
-kcontrol（`Speaker Playback Volume`）的写入被 regmap 缓存吃掉，硬件 amp 寄存器一直是 0。
-播放时 HAL 还会把它再清 0。
+### 2.1 HDA regmap cache out of sync
+Writes to the kcontrol (`Speaker Playback Volume`) are swallowed by the regmap cache, so the
+hardware amp register stays at 0. When playback starts, the HAL also zeroes it again.
 
-### 2.2 华为 MateBook 14s 的 codec 怪癖
-参考：[Smoren/huawei-ubuntu-sound-fix](https://github.com/Smoren/huawei-ubuntu-sound-fix)、
-[thesofproject/linux#3350](https://github.com/thesofproject/linux/issues/3350)。
-这颗 codec 的节点：
+### 2.2 The Huawei MateBook 14s codec quirks
+See [Smoren/huawei-ubuntu-sound-fix](https://github.com/Smoren/huawei-ubuntu-sound-fix) and
+[thesofproject/linux#3350](https://github.com/thesofproject/linux/issues/3350).
+Nodes of this codec:
 
-| NID | 用途 |
+| NID | Purpose |
 |---|---|
-| 0x01 | Audio Function Group（GPIO 在它上面）|
+| 0x01 | Audio Function Group (GPIO lives here) |
 | 0x10 | Headphone DAC |
 | 0x11 | Speaker DAC |
-| 0x16 | Headphone Jack（Pin）|
-| 0x17 | Internal Speaker（Pin）|
+| 0x16 | Headphone Jack (pin) |
+| 0x17 | Internal Speaker (pin) |
 
-怪癖：
-- **0x17 内建扬声器忽略自己的 Connection Select**，实际用 **0x16** 耳机口的选择值；
-- **0x16 耳机口由 AFG 0x01 的 GPIO 控制**（mask / direction / data 三个 verb 都要设）；
-- **0x17 要显式打开 EAPD**（verb 0x70C）。
+Quirks:
+- **0x17 (internal speaker) ignores its own Connection Select** and actually uses the value
+  of **0x16** (headphone jack);
+- **0x16 is controlled by AFG 0x01 GPIO** (you must set all three verbs: mask / direction / data);
+- **0x17 needs EAPD explicitly enabled** (verb 0x70C).
 
-### 2.3 驱动选择：SOF 不行，legacy HDA 行
-gbOS86 默认加载 SOF 驱动（`sofhdadsp`，`snd_soc_skl_hda_dsp`）。
-换成 legacy `snd_hda_intel`（cmdline 加 `snd_intel_dspcfg.dsp_driver=1`）后，
-`/proc/asound/cards` 变成 `0 [PCH ]: HDA-Intel - HDA Intel PCH`，
-gbOS 的 `gbos-hda-pch` 音频配置生效，声音恢复。
-（这也和 gbos-x86 仓库 `kernel/configure_whl.py` 注释里写的
-"legacy HDA ... needs snd_intel_dspcfg.dsp_driver=1 on the cmdline (isa_emu_patch/debug_cmdline.txt)" 一致。）
+### 2.3 Driver choice: SOF doesn't work, legacy HDA does
+gbOS86 loads the SOF driver by default (`sofhdadsp`, `snd_soc_skl_hda_dsp`).
+Switching to the legacy `snd_hda_intel` (append `snd_intel_dspcfg.dsp_driver=1` to the cmdline)
+makes `/proc/asound/cards` show `0 [PCH ]: HDA-Intel - HDA Intel PCH`, gbOS's `gbos-hda-pch`
+audio configuration becomes active and sound works.
+(This also matches the `kernel/configure_whl.py` comment in the gbos-x86 repo:
+"legacy HDA ... needs snd_intel_dspcfg.dsp_driver=1 on the cmdline (isa_emu_patch/debug_cmdline.txt)".)
 
-## 3. 方案组成
+## 3. What's in the fix
 
-### A. 内核（gbos-x86 仓库改动）
+### A. Kernel (changes on top of the gbos-x86 repo)
 
-在 `linuxkid473/gbos-x86` 的 `kernel/` 目录下：
+In the `kernel/` directory of `linuxkid473/gbos-x86`:
 
-1. `build_kernel_min.sh` —— 基于 `build_kernel.sh` 的**最小改动**构建脚本：
-   - 不再调用 `configure_whl.py --generic`（`--generic` 是给"通用笔记本"的配置，会多开 90+ 个模块，
-     实测会卡死在 Android init 第 25 秒：`vdc call failed with error code: 25` 之后再无日志）
-   - 直接用**原版内核配置**（从 `BOOTX64.EFI.old` 提取的 `shipped.config`）作为基配置
-   - 只加两项 config：`CONFIG_SND_HDA_HWDEP=y`、`CONFIG_SND_HDA_RECONFIG=y`
-   - cmdline 用 `shipped_cmdline.txt`（原版 cmdline + 末尾 `snd_intel_dspcfg.dsp_driver=1`）
+1. `build_kernel_min.sh` — a **minimal-change** build script derived from `build_kernel.sh`:
+   - no longer calls `configure_whl.py --generic` (`--generic` is a "generic laptop" config that
+     enables 90+ extra modules; on this machine it hangs at ~25 s into Android init:
+     `vdc call failed with error code: 25` and then no more logs)
+   - uses the **stock kernel config** (extracted from `BOOTX64.EFI.old` as `shipped.config`)
+   - adds only two config options: `CONFIG_SND_HDA_HWDEP=y`, `CONFIG_SND_HDA_RECONFIG=y`
+   - uses `shipped_cmdline.txt` (stock cmdline + `snd_intel_dspcfg.dsp_driver=1` at the end)
 
-2. `shipped_cmdline.txt` —— 原版 cmdline + `snd_intel_dspcfg.dsp_driver=1`
+2. `shipped_cmdline.txt` — stock cmdline + `snd_intel_dspcfg.dsp_driver=1`
 
-构建命令（示例）：
+Example build command:
 
 ```bash
 cd gbos-x86/kernel
 sudo env CLANG_DIR=/build/inputs/clang-r584948b sh build_kernel_min.sh /path/to/shipped.config 12
 ```
 
-构建产物：
-- `usb/out/BOOTX64.EFI` → 拷贝到 ESP 的 `/boot/efi/EFI/gbos86/BOOTX64.EFI`
-- `usb/modules/...` → 同步到 GBOSSYS 的 `gbos/modules/...`
-- `usb/kmod/...` → 同步到 GBOSSYS 的 `gbos/kmod/`
+Build outputs:
+- `usb/out/BOOTX64.EFI` → copy to the ESP: `/boot/efi/EFI/gbos86/BOOTX64.EFI`
+- `usb/modules/...` → sync to `GBOSSYS/gbos/modules/...`
+- `usb/kmod/...` → sync to `GBOSSYS/gbos/kmod/`
 
-### B. codec verb 修复脚本（开机常驻）
+### B. Codec verb fix script (runs forever in the background)
 
-`gbos/audio-fix.sh` → 放到 `GBOSSYS/gbos/audio-fix.sh`
+`gbos/audio-fix.sh` → copy to `GBOSSYS/gbos/audio-fix.sh`
 
-它做的事：
-1. 等 `/dev/snd/hwC0D0` 出现（最多 120 s）
-2. 一次性设置：
+What it does:
+1. Waits for `/dev/snd/hwC0D0` to appear (up to 120 s)
+2. One-time setup:
    ```
-   hda-verb /dev/snd/hwC0D0 0x1  0x716 0x2   # SET_GPIO_MASK      (GPIO1 使能)
-   hda-verb /dev/snd/hwC0D0 0x1  0x717 0x2   # SET_GPIO_DIRECTION (GPIO1 输出)
+   hda-verb /dev/snd/hwC0D0 0x1  0x716 0x2   # SET_GPIO_MASK      (enable GPIO1)
+   hda-verb /dev/snd/hwC0D0 0x1  0x717 0x2   # SET_GPIO_DIRECTION (GPIO1 output)
    hda-verb /dev/snd/hwC0D0 0x1  0x715 0x2   # SET_GPIO_DATA      (GPIO1 = 1)
    hda-verb /dev/snd/hwC0D0 0x16 0x701 0x1   # SET_CONNECT_SEL    (0x16 → index 1 = 0x11 Speaker DAC)
-   hda-verb /dev/snd/hwC0D0 0x17 0x70c 0x2   # SET_EAPD_BTLENABLE (0x17 EAPD 开)
+   hda-verb /dev/snd/hwC0D0 0x17 0x70c 0x2   # SET_EAPD_BTLENABLE (0x17 EAPD on)
    ```
-3. 然后**每秒**把两个 DAC 的 amp 顶回 `0xb04a`（74，最大）——绕过 regmap 缓存、抵消 HAL 的清零：
+3. Then, **every second**, pushes both DAC amp values back to `0xb04a` (74, max) —
+   bypassing the regmap cache and counteracting the HAL's zeroing:
    ```
    hda-verb /dev/snd/hwC0D0 0x11 0x300 0xb04a
    hda-verb /dev/snd/hwC0D0 0x10 0x300 0xb04a
    ```
-   `0x300` = SET_AMP_GAIN_MUTE；`0xb04a` = OUT(0x8000) | 左右声道(0x3000) | 增益 0x4a。
+   `0x300` = SET_AMP_GAIN_MUTE; `0xb04a` = OUT(0x8000) | both channels(0x3000) | gain 0x4a.
 
-配套二进制：`gbos/hda-verb-static`（x86_64 静态编译的 hda-verb，870 KB）→ 放 `GBOSSYS/gbos/hda-verb-static`。
-脚本会把它拷到 `/data/local/tmp/hda-verb` 并 chmod 755 后使用。
-（`/dev/snd/hwC0D0` 是 `CONFIG_SND_HDA_HWDEP=y` 提供的 hwdep 设备；hwdep 的 verb 读写走
-`snd_hda_codec_read` → `snd_hdac_exec_verb`，**不经过 regmap 缓存**，所以读数/写入都是硬件真值。）
+Companion binary: `gbos/hda-verb-static` (statically linked x86_64 hda-verb, 870 KB) →
+copy to `GBOSSYS/gbos/hda-verb-static`. The script copies it to `/data/local/tmp/hda-verb`
+and chmods 755 before use.
+(`/dev/snd/hwC0D0` is the hwdep device provided by `CONFIG_SND_HDA_HWDEP=y`; hwdep verb
+read/write goes through `snd_hda_codec_read` → `snd_hdac_exec_verb`, **not through the regmap
+cache**, so reads and writes hit the real hardware.)
 
-### C. 开机自启（hook.sh → gbos.rc）
+### C. Autostart (hook.sh → gbos.rc)
 
-`gbos/hook.sh.patch` —— 给 `GBOSSYS/gbos/hook.sh` 打的一个小补丁：
+`gbos/hook.sh.patch` — a small patch for `GBOSSYS/gbos/hook.sh`:
 
-1. 在 `gbos.rc` heredoc 里新增 init 服务：
+1. Adds an init service inside the `gbos.rc` heredoc:
    ```
    service gbos_hdafix /system/bin/sh /postinstall/gbos/audio-fix.sh
        user root
        group root audio
        seclabel u:r:shell:s0
    ```
-2. 在 `on property:sys.boot_completed=1` 块里加一行 `start gbos_hdafix`
+2. Adds a `start gbos_hdafix` line in the `on property:sys.boot_completed=1` block
 
-`hook.sh` 是 stage0 在 `switch_root` 前 source 的脚本，它生成的 `gbos.rc` 会被 overlay 到
-Android 的 `/system/etc/init`。
+`hook.sh` is sourced by stage0 before `switch_root`; the `gbos.rc` it generates is overlaid
+into Android's `/system/etc/init`.
 
-## 4. 安装步骤
+## 4. Manual installation
 
-假设 GBOSSYS 挂在 `/run/media/$USER/GBOSSYS`（或 gbOS 里的 `/postinstall`）：
+Assuming GBOSSYS is mounted at `/run/media/$USER/GBOSSYS` (or `/postinstall` inside gbOS):
 
 ```bash
-# 1) 内核：替换 ESP 里的 BOOTX64.EFI（先备份原来的）
+# 1) Kernel: replace BOOTX64.EFI on the ESP (back up the old one first)
 sudo cp /boot/efi/EFI/gbos86/BOOTX64.EFI  ~/BOOTX64.EFI.old
 sudo cp BOOTX64.EFI                        /boot/efi/EFI/gbos86/BOOTX64.EFI
-# 新内核自带的 modules 也要同步到 GBOSSYS/gbos/modules/6.18.21-gbos-whl/
+# The matching modules also need to be synced to GBOSSYS/gbos/modules/6.18.21-gbos-whl/
 rsync -a --delete usb/modules/lib/modules/6.18.21-gbos-whl/  $GBOSSYS/gbos/modules/lib/modules/6.18.21-gbos-whl/
 rsync -a usb/kmod/  $GBOSSYS/gbos/kmod/
 
-# 2) codec 修复脚本 + hda-verb
+# 2) Codec fix script + hda-verb
 cp gbos/audio-fix.sh     $GBOSSYS/gbos/
 cp gbos/hda-verb-static  $GBOSSYS/gbos/
 chmod 755 $GBOSSYS/gbos/audio-fix.sh
 
-# 3) hook.sh 补丁
+# 3) Patch hook.sh
 cp $GBOSSYS/gbos/hook.sh $GBOSSYS/gbos/hook.sh.bak
 patch -d $GBOSSYS/gbos -p1 < gbos/hook.sh.patch
-# （或者手动在 gbos.rc 里加 service 和 start 行，见上）
+# (or add the service and start lines manually, see above)
 
 sync
 ```
 
-`hook.sh` 打补丁前请先用 `git diff` 或对比确认上下文一致（第 ~300 行、~342 行）。
+Before patching `hook.sh`, compare the context (around lines ~300 and ~342) to make sure it matches.
 
-## 5. 验证
+## 5. Verification
 
-1. 重启 → GRUB 选 `gbOS86 (Googlebook OS)`
-2. 进系统直接放歌 → 应有声音（boot_completed 后几秒内服务生效）
-3. 确认：
-   - `/proc/asound/cards` → `0 [PCH ]: HDA-Intel - HDA Intel PCH`（不再是 `sofhdadsp`）
-   - `ps -ef | grep audio-fix` → 有 `sh /postinstall/gbos/audio-fix.sh`
-   - `cat /proc/asound/card0/codec#0 | grep -A1 "Amp-Out vals"` 的 0x10/0x11 应为 `[0x4a 0x4a]`
-   - hda-verb 读：`hda-verb /dev/snd/hwC0D0 0x1 0xf15 0` → `0x2`（GPIO data）
-     `hda-verb /dev/snd/hwC0D0 0x16 0xf01 0` → `0x1`（connect sel）
-     `hda-verb /dev/snd/hwC0D0 0x17 0xf0c 0` → `0x2`（EAPD）
+1. Reboot → GRUB → `gbOS86 (Googlebook OS)`
+2. Play a song — there should be sound (a few seconds after boot_completed the service kicks in)
+3. Checks:
+   - `/proc/asound/cards` → `0 [PCH ]: HDA-Intel - HDA Intel PCH` (no longer `sofhdadsp`)
+   - `ps -ef | grep audio-fix` → `sh /postinstall/gbos/audio-fix.sh` is running
+   - `cat /proc/asound/card0/codec#0 | grep -A1 "Amp-Out vals"` → for 0x10/0x11 should be `[0x4a 0x4a]`
+   - hda-verb reads: `hda-verb /dev/snd/hwC0D0 0x1 0xf15 0` → `0x2` (GPIO data),
+     `hda-verb /dev/snd/hwC0D0 0x16 0xf01 0` → `0x1` (connect sel),
+     `hda-verb /dev/snd/hwC0D0 0x17 0xf0c 0` → `0x2` (EAPD)
 
-## 6. 回滚
+## 6. Rollback
 
-| 项 | 回滚 |
+| Item | Rollback |
 |---|---|
-| 内核 | 用备份的 `BOOTX64.EFI.old` 覆盖 `/boot/efi/EFI/gbos86/BOOTX64.EFI` |
-| hook.sh | 用 `hook.sh.bak` 覆盖回去（去掉 gbos_hdafix 服务）|
-| audio-fix.sh | 删掉 `GBOSSYS/gbos/audio-fix.sh`（服务会自行退出）|
+| Kernel | restore your backed-up `BOOTX64.EFI.old` to `/boot/efi/EFI/gbos86/BOOTX64.EFI` |
+| hook.sh | restore `hook.sh.bak` (removes the gbos_hdafix service) |
+| audio-fix.sh | delete `GBOSSYS/gbos/audio-fix.sh` (the service exits by itself) |
 
-## 7. 排查过程中的坑（避免重踩）
+## 7. Pitfalls (learn from our mistakes)
 
-1. **别用 `configure_whl.py --generic` 重编**：它多开 90+ 个模块
-   （AMD 音频、SPEAKUP、摄像头、Surface 等）并改了 cmdline（`loglevel=4`、加 `speakup.synth=soft`），
-   在这台机器上会卡死在 Android init 约 25 s（`vdc call failed with error code: 25` 后无日志）。
-   用"原版 config + 仅 HWDEP/RECONFIG"的最小改动即可（config 差异 5 行）。
-2. **`hda-verb` 的 verb 编号**：GET_CONNECT_SEL 是 `0xf01`（`0xf02` 是 GET_CONNECT_LIST，
-   返回 0x1110 这种 bitmap）；其它用到：`0xf07` GET_PIN_WIDGET_CONTROL、
-   `0xf0c` GET_EAPD_BTLENABLE、`0xf15` GET_GPIO_DATA、`0xf16` GET_GPIO_MASK、`0xf17` GET_GPIO_DIRECTION。
-3. **GPIO 需要三个 verb**：只写 `0x715`（data）没用，必须先把 `0x716`（mask）和 `0x717`（direction）设好，
-   否则 dump 里 `IO[1]: enable=0`，写入被忽略。
-4. **HAL 会清零 amp**：手动 venv 写完 0x4a 后，一开始播放 HAL 就又把它写成 0
-   （`Amp-Out vals` 从 0x4a 变 0x00），所以需要**常驻循环**重写（audio-fix.sh 每秒一次）。
-5. **`hda-verb` 必须走 hwdep**（`/dev/snd/hwC0D0`）而不是 kcontrol：kcontrol 经 regmap 缓存，
-   写入会被吃掉；hwdep → `snd_hda_codec_read` → `snd_hdac_exec_verb`，绕过缓存。
-6. 测试脚本输出重定向到文件时，终端会"看起来没反应"——用 `mkfifo+tee` 同时打到屏幕。
-7. `snd_intel_dspcfg.dsp_driver=1` 需要写进 **内核 CONFIG_CMDLINE**（gbOS 的 cmdline 是编进内核的，
-   不是 GRUB 传的）。
+1. **Do NOT rebuild with `configure_whl.py --generic`**: it enables 90+ extra modules
+   (AMD audio, SPEAKUP, cameras, Surface, ...) and changes the cmdline (`loglevel=4`,
+   `speakup.synth=soft`). On this machine it hangs at ~25 s into Android init
+   (`vdc call failed with error code: 25`, then no logs).
+   Use "stock config + only HWDEP/RECONFIG" instead (only 5 lines of config diff).
+2. **`hda-verb` verb numbers**: GET_CONNECT_SEL is `0xf01` (`0xf02` is GET_CONNECT_LIST and
+   returns a bitmap like 0x1110); others used: `0xf07` GET_PIN_WIDGET_CONTROL,
+   `0xf0c` GET_EAPD_BTLENABLE, `0xf15` GET_GPIO_DATA, `0xf16` GET_GPIO_MASK, `0xf17` GET_GPIO_DIRECTION.
+3. **GPIO needs three verbs**: writing `0x715` (data) alone does nothing — you must set
+   `0x716` (mask) and `0x717` (direction) first, otherwise the dump shows `IO[1]: enable=0`
+   and the write is ignored.
+4. **The HAL zeroes the amp**: after manually setting 0x4a, the HAL writes it back to 0 as soon
+   as playback starts (`Amp-Out vals` changes from 0x4a to 0x00) — hence the **keep-alive loop**
+   in audio-fix.sh (once per second).
+5. **`hda-verb` must go through hwdep** (`/dev/snd/hwC0D0`), not kcontrols: kcontrols go through
+   the regmap cache and writes get swallowed; hwdep → `snd_hda_codec_read` → `snd_hdac_exec_verb`
+   bypasses the cache.
+6. When a test script redirects its output to a file, the terminal "looks dead" — use
+   `mkfifo + tee` to show it on screen too.
+7. `snd_intel_dspcfg.dsp_driver=1` must go into the **kernel CONFIG_CMDLINE** (gbOS's cmdline is
+   compiled into the kernel, not passed by GRUB).
 
-## 8. 目录
+## 8. Directory layout
 
 ```
-README.md
-README.en.md               # English documentation
-ABOUT.md                   # 大白话说明（给非技术用户）
-install.sh                 # 一键安装脚本
-docs/diagnosis.md          # 排查日志、关键数据
-kernel/BOOTX64.EFI         # 已编好的内核（含 HWDEP + dsp_driver=1）
-kernel/build_kernel_min.sh # 最小改动内核构建脚本
-kernel/shipped_cmdline.txt # 原版 cmdline + dsp_driver=1
-gbos/audio-fix.sh          # codec verb 修复脚本（常驻）
-gbos/hook.sh.patch         # hook.sh → gbos.rc 增加 gbos_hdafix 服务
-gbos/hda-verb-static       # x86_64 静态 hda-verb
-diagnostics/hda-test*.sh   # 排查用测试脚本（hda-volume-test / hda-test2/3/4）
+README.md                  # this file (English)
+README.zh-CN.md            # 中文文档
+ABOUT.md                   # plain-language explanation (Chinese, for non-technical users)
+install.sh                 # one-click installer
+docs/diagnosis.md          # debugging notes and key data
+kernel/BOOTX64.EFI         # prebuilt kernel (HWDEP + dsp_driver=1)
+kernel/build_kernel_min.sh # minimal-change kernel build script
+kernel/shipped_cmdline.txt # stock cmdline + dsp_driver=1
+gbos/audio-fix.sh          # codec verb fix script (keep-alive)
+gbos/hook.sh.patch         # adds the gbos_hdafix service to gbos.rc
+gbos/hda-verb-static       # statically linked x86_64 hda-verb
+diagnostics/hda-test*.sh   # diagnostic scripts (hda-volume-test / hda-test2/3/4)
 ```
 
-## 9. 存储持久化：`/data` 放硬盘（`FROM=nvme`）
+## 9. Persistent storage: put `/data` on the disk (`FROM=nvme`)
 
-### 现象
+### Symptom
 
-gbOS86 **默认把 `/data` 放在内存（tmpfs）里**：每次重启后所有应用数据、设置、下载的东西全部消失，
-而且内存被占掉几 GB。stage0 日志里能看到：
+gbOS86 **puts `/data` in RAM (tmpfs) by default**: after every reboot all app data, settings and
+downloads are gone, and several GB of RAM are consumed. The stage0 log shows:
 
 ```
 gbos-stage0: data/metadata: tmpfs (not persistent)
 ```
 
-### 原理
+### How it works
 
-`GBOSSYS/gbos/hook.sh` 是 stage0 在 `switch_root` 前 source 的脚本，里面可以设变量 `FROM`。
-stage0 根据 `FROM` 决定 `/data` 和 `metadata` 用哪个块设备：
+`GBOSSYS/gbos/hook.sh` is sourced by stage0 before `switch_root`; it can set the variable `FROM`.
+stage0 uses `FROM` to decide which block device backs `/data` and `metadata`:
 
-- `FROM` 不设 → tmpfs（内存）
-- `FROM=nvme` → 按标签找 **`GBOS_DATA`** 分区（ext4）当 `/data`，
-  `GBOSSYS/gbos/metadata.img` 挂到 `/dev/loop8` 当 metadata
+- `FROM` unset → tmpfs (RAM)
+- `FROM=nvme` → find the **`GBOS_DATA`** partition (ext4) by label and use it as `/data`;
+  `GBOSSYS/gbos/metadata.img` is attached to `/dev/loop8` and used as metadata
 
-成功时会看到：
+On success you will see:
 
 ```
 gbos-stage0: data partition: /dev/nvme0n1p3 (found by label)
@@ -263,23 +278,24 @@ gbos-stage0: metadata: ext4 /dev/loop8
 gbos-stage0: data: ext4 /dev/nvme0n1p3 (430.9G free)
 ```
 
-### 需要的前置条件
+### Prerequisite
 
-硬盘上要有一个 **ext4** 分区，标签为 **`GBOS_DATA`**（本机是 `/dev/nvme0n1p3`，456 GB）。
-没有的话可以用 GParted / `parted` + `mkfs.ext4 -L GBOS_DATA` 从空闲空间建一个。
-（**注意：格式化会清空那个分区原来的内容，先确认分区是空/不重要的。**）
+There must be an **ext4** partition labeled **`GBOS_DATA`** on the disk
+(on this machine: `/dev/nvme0n1p3`, 456 GB).
+If you don't have one, create it from free space with GParted / `parted` + `mkfs.ext4 -L GBOS_DATA`.
+(**Warning: formatting erases whatever was on that partition — make sure it's empty or unimportant.**)
 
 ```bash
-sudo mkfs.ext4 -L GBOS_DATA /dev/nvme0n1p3   # 举例，先确认设备名！
+sudo mkfs.ext4 -L GBOS_DATA /dev/nvme0n1p3   # example — check the device name first!
 ```
 
-### 手动加（install.sh 会自动做）
+### Manual edit (install.sh does this automatically)
 
-在 `GBOSSYS/gbos/hook.sh` 里、`# Library patches` 那行注释**之前**插入：
+Insert this block in `GBOSSYS/gbos/hook.sh` right **before** the `# Library patches` comment:
 
 ```sh
-# --- 让 stage0 用 NVMe 上的持久化 data（GBOS_DATA）+ metadata.img ---
-# stage0 通过变量 FROM 判断要不要挂持久化分区（FROM=nvme），否则它用 tmpfs。
+# --- Make stage0 use persistent data on NVMe (GBOS_DATA) + metadata.img ---
+# stage0 reads FROM to decide whether to mount the persistent partition (FROM=nvme); otherwise tmpfs.
 if [ -f "$G/metadata.img" ]; then
   [ -e /dev/loop8 ] || mknod -m 600 /dev/loop8 b 7 8 2>/dev/null
   losetup /dev/loop8 "$G/metadata.img" 2>/dev/null && log "hook: metadata.img attached on /dev/loop8"
@@ -288,22 +304,22 @@ FROM=nvme
 log "hook: FROM=nvme (persistent /data on GBOS_DATA)"
 ```
 
-（`$G` 是 stage0 已经设好的变量 = `/gbos/gbos`；`log` 也是 stage0 提供的函数。）
+(`$G` is a variable stage0 already sets = `/gbos/gbos`; `log` is a stage0 helper function.)
 
-### ⚠️ 和声音修复一样：gbOS 更新会覆盖
+### ⚠️ Same as the sound fix: a gbOS update overwrites it
 
-gbOS86 更新会把 `hook.sh` 换回原版（`FROM=nvme` 也会丢）。
-更新后重新运行 `sudo bash install.sh` 即可同时恢复声音 + 存储持久化。
+A gbOS86 update restores `hook.sh` to the stock version (and `FROM=nvme` is lost too).
+Just run `sudo bash install.sh` again to restore both sound and persistent storage.
 
-### 验证
+### Verify
 
-重启进 gbOS 后看 `/postinstall/gbos/logs/boot-N/stage0-dmesg.txt`：
+After rebooting into gbOS, check `/postinstall/gbos/logs/boot-N/stage0-dmesg.txt`:
 
 ```bash
 grep -E "data:|metadata:|FROM=nvme" /postinstall/gbos/logs/boot-N/stage0-dmesg.txt
-# 应看到：
+# expected:
 # gbos-stage0: metadata: ext4 /dev/loop8
 # gbos-stage0: data: ext4 /dev/nvme0n1p3 (430.9G free)
 ```
 
-或直接看 `/data` 会不会重启后保留文件。
+Or simply create a file in `/data` and see whether it's still there after a reboot.
