@@ -7,6 +7,32 @@
 
 ---
 
+## 🚀 一键安装（推荐）
+
+不熟悉命令行的话先看 [ABOUT.md](ABOUT.md)（大白话说明）。
+
+用 Ubuntu（或任何能读写硬盘的 Linux）开机，下载本仓库解压后：
+
+```bash
+cd HUAWEI-Matebook14s-gbos86-sound-fix
+sudo bash install.sh
+```
+
+脚本会自动：
+1. 找到 GBOSSYS 分区和 EFI 分区
+2. 备份原来的 `hook.sh` 和 `BOOTX64.EFI` 到 `~/gbos-audio-backup-<日期>/`
+3. 安装 `gbos/audio-fix.sh` + `hda-verb-static`
+4. 给 `hook.sh` 加上开机服务 `gbos_hdafix`
+5. 换上带 `snd_intel_dspcfg.dsp_driver=1` 的内核（`kernel/BOOTX64.EFI`）
+
+完成后重启 → GRUB 选 gbOS86 → 放歌，应该有声音了。
+
+参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）。
+
+下面第 4 节是手动安装步骤，供想了解细节的人参考。
+
+---
+
 ## 1. 现象
 
 - gbOS86 播放音乐时：HAL 正常打开 PCM（`hw:0,0` 48 kHz 立体声）、日志有 `Apply path: Speaker`、
@@ -187,7 +213,10 @@ sync
 
 ```
 README.md
+ABOUT.md                   # 大白话说明（给非技术用户）
+install.sh                 # 一键安装脚本
 docs/diagnosis.md          # 排查日志、关键数据
+kernel/BOOTX64.EFI         # 已编好的内核（含 HWDEP + dsp_driver=1）
 kernel/build_kernel_min.sh # 最小改动内核构建脚本
 kernel/shipped_cmdline.txt # 原版 cmdline + dsp_driver=1
 gbos/audio-fix.sh          # codec verb 修复脚本（常驻）

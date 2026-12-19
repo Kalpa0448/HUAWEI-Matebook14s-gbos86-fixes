@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# ============================================================
+#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 声音修复 一键安装脚本
+#
+#  用法（在 Ubuntu / 任意能访问硬盘的 Linux 里，要有 root 权限）：
+#      sudo bash install.sh
+#
+#  可选参数：
+#      --force     机型不匹配也继续
+#      --no-kernel 只装 codec 修复脚本，不换内核
+#
+#  它做的事：
+#    1. 找到 GBOSSYS 分区（标签 GBOSSYS）
+#    2. 备份 hook.sh 和原来的 BOOTX64.EFI 到家目录
+#    3. 把 audio-fix.sh + hda-verb-static 放进 GBOSSYS/gbos/
+#    4. 给 GBOSSYS/gbos/hook.sh 打补丁（加开机服务 gbos_hdafix）
+#    5. 把带 dsp_driver=1 的内核放进 ESP 的 EFI/gbos86/BOOTX64.EFI
+# ============================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FORCE=0
+NO_KERNEL=0
+for a in "$@"; do
+  case "$a" in
+    --force) FORCE=1 ;;
+    --no-kernel) NO_KERNEL=1 ;;
+    *) echo "未知参数: $a"; exit 1 ;;
+  esac
+done
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "需要 root 权限，正在用 sudo 重新执行..."
+  exec sudo bash "$0" "$@"
+fi
+
+say()  { echo "[gbos-audio] $*"; }
+fail() { echo "[gbos-audio] 错误: $*" >&2; exit 1; }
+
+# ---------- 0. 检查机型 ----------
+if [ -r /sys/class/dmi/id/product_name ]; then
+  PROD="$(cat /sys/class/dmi/id/product_name)"
+  say "检测到机型: $PROD"
+  if ! echo "$PROD" | grep -qiE 'HKF|MateBook 14s'; then
+    if [ "$FORCE" != 1 ]; then
+      fail "机型不像 HUAWEI MateBook 14s (HKF-WXX)。如果你确定要装，加 --force 再运行。"
+    fi
+    say "--force: 机型不匹配也继续"
+  fi
+fi
+
+# ---------- 1. 找到 GBOSSYS ----------
+GBOSSYS="$(findmnt -n -o TARGET --source /dev/disk/by-label/GBOSSYS 2>/dev/null | head -n1 || true)"
+MOUNTED_BY_US=0
+if [ -z "$GBOSSYS" ]; then
+  say "GBOSSYS 分区还没挂载，正在挂载..."
+  mkdir -p /mnt/gbos-auto-mount
+  mount /dev/disk/by-label/GBOSSYS /mnt/gbos-auto-mount 2>/dev/null \
+    || fail "找不到标签为 GBOSSYS 的分区（/dev/disk/by-label/GBOSSYS）"
+  GBOSSYS=/mnt/gbos-auto-mount
+  MOUNTED_BY_US=1
+fi
+say "GBOSSYS: $GBOSSYS"
+
+[ -f "$GBOSSYS/gbos/hook.sh" ] || fail "$GBOSSYS/gbos/hook.sh 不存在，这不是 gbOS86 的系统分区？"
+[ -f "$GBOSSYS/gbos/hda-verb-static" ] || say "提示: $GBOSSYS/gbos/ 里没有 hda-verb-static，将安装仓库里的"
+
+# ---------- 2. 找到 ESP（EFI 分区）----------
+ESP=""
+for p in /boot/efi /efi /boot; do
+  if [ -f "$p/EFI/gbos86/BOOTX64.EFI" ]; then ESP="$p"; break; fi
+done
+if [ -z "$ESP" ] && [ "$NO_KERNEL" != 1 ]; then
+  # 试着找所有已挂载的 vfat ESP
+  ESP="$(findmnt -rn -o TARGET -t vfat | while read -r m; do
+           [ -f "$m/EFI/gbos86/BOOTX64.EFI" ] && echo "$m" && break; done)"
+fi
+if [ -n "$ESP" ]; then say "ESP: $ESP (EFI/gbos86/BOOTX64.EFI 存在)"; else say "警告: 没找到 EFI/gbos86/BOOTX64.EFI（内核不进替换步骤）"; fi
+
+# ---------- 3. 备份 ----------
+# 备份放到"真实用户"的家目录（sudo 时 $HOME 是 /root）
+if [ -n "${SUDO_USER:-}" ]; then
+  BK_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+else
+  BK_HOME="$HOME"
+fi
+BK="$BK_HOME/gbos-audio-backup-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BK"
+cp -f "$GBOSSYS/gbos/hook.sh" "$BK/hook.sh" || true
+if [ -n "$ESP" ]; then cp -f "$ESP/EFI/gbos86/BOOTX64.EFI" "$BK/BOOTX64.EFI" || true; fi
+say "已备份到: $BK"
+
+# ---------- 4. 装 codec 修复脚本 ----------
+cp -f "$SCRIPT_DIR/gbos/audio-fix.sh" "$GBOSSYS/gbos/audio-fix.sh"
+cp -f "$SCRIPT_DIR/gbos/hda-verb-static" "$GBOSSYS/gbos/hda-verb-static" 2>/dev/null || true
+chmod 755 "$GBOSSYS/gbos/audio-fix.sh" 2>/dev/null || true
+say "已安装 $GBOSSYS/gbos/audio-fix.sh"
+
+# ---------- 5. 给 hook.sh 打补丁（幂等） ----------
+HOOK="$GBOSSYS/gbos/hook.sh"
+if grep -q 'gbos_hdafix' "$HOOK"; then
+  say "hook.sh 已有 gbos_hdafix 服务，跳过"
+else
+  say "正在给 hook.sh 添加 gbos_hdafix 服务..."
+  # 服务定义：插在 "# Sound diagnostics" 注释行之前
+  if ! grep -q '^# Sound diagnostics' "$HOOK"; then
+    fail "hook.sh 里没找到 '# Sound diagnostics' 锚点，无法自动打补丁。请手动按 README 的说明添加 gbos_hdafix 服务。"
+  fi
+  sed -i '/^# Sound diagnostics/i\
+# Huawei MateBook 14s (HKF-WXX) audio fix: hda-verb codec setup + amp keep-alive (see audio-fix.sh)\
+service gbos_hdafix /system/bin/sh /postinstall/gbos/audio-fix.sh\
+    user root\
+    group root audio\
+    seclabel u:r:shell:s0\
+' "$HOOK"
+  sed -i '/^    start gbos_aidiag$/a\    start gbos_hdafix' "$HOOK"
+  say "hook.sh 已打补丁"
+fi
+
+# ---------- 6. 内核 ----------
+if [ "$NO_KERNEL" = 1 ]; then
+  say "--no-kernel: 跳过内核替换"
+elif [ -z "$ESP" ]; then
+  say "跳过内核替换（找不到 ESP）"
+else
+  KERN="$ESP/EFI/gbos86/BOOTX64.EFI"
+  if grep -aq 'snd_intel_dspcfg.dsp_driver=1' "$KERN"; then
+    say "ESP 里的内核已包含 dsp_driver=1，跳过"
+  elif [ -f "$SCRIPT_DIR/kernel/BOOTX64.EFI" ]; then
+    cp -f "$SCRIPT_DIR/kernel/BOOTX64.EFI" "$KERN"
+    say "已替换内核: $KERN"
+  else
+    say "警告: 仓库里没有 kernel/BOOTX64.EFI，跳过内核替换。"
+  fi
+fi
+
+# ---------- 7. 收尾 ----------
+sync || true
+if [ "$MOUNTED_BY_US" = 1 ]; then
+  umount "$GBOSSYS" 2>/dev/null || true
+fi
+
+cat <<'DONE'
+
+============================================================
+ 完成！
+
+ 下一步：
+   1. 重启电脑
+   2. 在 GRUB 菜单里选 "gbOS86 (Googlebook OS)"
+   3. 进桌面后直接放首歌 —— 应该就有声音了（不用跑任何脚本）
+
+ 出问题要还原：
+   - 把备份目录里的 hook.sh 拷回 GBOSSYS/gbos/hook.sh
+   - 把备份目录里的 BOOTX64.EFI 拷回 <ESP>/EFI/gbos86/BOOTX64.EFI
+   （备份目录路径：上面打印的 "已备份到"）
+============================================================
+DONE
