@@ -117,6 +117,28 @@ service gbos_hdafix /system/bin/sh /postinstall/gbos/audio-fix.sh\
   say "hook.sh 已打补丁"
 fi
 
+# ---------- 5b. 确保 /data 在硬盘上（FROM=nvme），不在内存里 ----------
+# gbOS 默认把 /data 放 tmpfs（内存）。如果机器上有 GBOS_DATA 分区，就让 stage0 用它。
+if ! grep -q 'FROM=nvme' "$HOOK"; then
+  if [ -e /dev/disk/by-label/GBOS_DATA ]; then
+    say "hook.sh 缺少 FROM=nvme（/data 持久化），正在补上..."
+    sed -i '/^# Library patches/i\
+# --- 让 stage0 用 NVMe 上的持久化 data（GBOS_DATA）+ metadata.img ---\
+# stage0 通过变量 FROM 判断要不要挂持久化分区（FROM=nvme），否则它用 tmpfs。\
+if [ -f "$G/metadata.img" ]; then\
+  [ -e /dev/loop8 ] || mknod -m 600 /dev/loop8 b 7 8 2>/dev/null\
+  losetup /dev/loop8 "$G/metadata.img" 2>/dev/null \&\& log "hook: metadata.img attached on /dev/loop8"\
+fi\
+FROM=nvme\
+log "hook: FROM=nvme (persistent /data on GBOS_DATA)"\
+' "$HOOK"
+  else
+    say "没有 GBOS_DATA 分区，跳过 FROM=nvme"
+  fi
+else
+  say "hook.sh 已有 FROM=nvme，跳过"
+fi
+
 # ---------- 6. 内核 ----------
 if [ "$NO_KERNEL" = 1 ]; then
   say "--no-kernel: 跳过内核替换"

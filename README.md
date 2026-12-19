@@ -27,6 +27,9 @@ sudo bash install.sh
 
 完成后重启 → GRUB 选 gbOS86 → 放歌，应该有声音了。
 
+> ⚠️ **gbOS86 系统更新（Update）之后**：更新会覆盖 `hook.sh` 和 `BOOTX64.EFI`，
+> 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复和 `/data` 持久化（`FROM=nvme`）。
+
 参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）。
 
 下面第 4 节是手动安装步骤，供想了解细节的人参考。
