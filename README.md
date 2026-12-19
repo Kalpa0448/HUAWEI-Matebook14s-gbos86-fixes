@@ -17,7 +17,7 @@
 用 Ubuntu（或任何能读写硬盘的 Linux）开机，下载本仓库解压后：
 
 ```bash
-cd HUAWEI-Matebook14s-gbos86-sound-fix
+cd  HUAWEI-Matebook14s-gbos86-fixes   # 换名字的话就是解压出来的那个文件夹
 sudo bash install.sh
 ```
 
