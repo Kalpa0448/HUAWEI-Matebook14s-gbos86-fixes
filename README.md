@@ -8,6 +8,8 @@
 
 修复后：开机自动生效，有声音、数据也在硬盘上，无需手动运行任何脚本。
 
+🌐 **English documentation: [README.en.md](README.en.md)**
+
 ---
 
 ## 🚀 一键安装（推荐）
@@ -220,6 +222,7 @@ sync
 
 ```
 README.md
+README.en.md               # English documentation
 ABOUT.md                   # 大白话说明（给非技术用户）
 install.sh                 # 一键安装脚本
 docs/diagnosis.md          # 排查日志、关键数据
