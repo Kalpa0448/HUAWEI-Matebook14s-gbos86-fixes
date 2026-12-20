@@ -1,0 +1,8 @@
+{
+    "stream_manipulators": [
+        {
+            "name": "Include",
+            "config": "/vendor/etc/camera/common_post_process.json"
+        }
+    ]
+}

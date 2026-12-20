@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化）一键安装脚本
+#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化 + 相机）一键安装脚本
 #
 #  用法（在 Ubuntu / 任意能访问硬盘的 Linux 里，要有 root 权限）：
 #      sudo bash install.sh
@@ -16,6 +16,8 @@
 #    4. 给 GBOSSYS/gbos/hook.sh 打补丁（加开机服务 gbos_hdafix）
 #    5. 把带 dsp_driver=1 的内核放进 ESP 的 EFI/gbos86/BOOTX64.EFI
 #    6. 补上 FROM=nvme（如果没设且硬盘有 GBOS_DATA 分区）→ /data 放硬盘，不再放内存
+#    7. 相机桥接：v4l2loopback + 假 UVC 0408:4052（cam-bridge.sh、cam/*、kmod/v4l2loopback.ko）
+#       + 给 hook.sh 加 gbos_cambridge 开机服务（懒加载 feeder：相机 App 用的时候才开摄像头）
 # ============================================================
 set -euo pipefail
 
@@ -138,6 +140,38 @@ log "hook: FROM=nvme (persistent /data on GBOS_DATA)"\
   fi
 else
   say "hook.sh 已有 FROM=nvme，跳过"
+fi
+
+# ---------- 5c. 相机桥接（v4l2loopback + 假 UVC 0408:4052 + 懒加载 feeder） ----------
+mkdir -p "$GBOSSYS/gbos/cam" "$GBOSSYS/gbos/kmod"
+cp -f "$SCRIPT_DIR/gbos/cam-bridge.sh" "$GBOSSYS/gbos/cam-bridge.sh"
+cp -f "$SCRIPT_DIR/gbos/cam/v4l2copy" "$GBOSSYS/gbos/cam/v4l2copy"
+cp -f "$SCRIPT_DIR/gbos/cam/fake_uvc_desc-640x480.bin" "$GBOSSYS/gbos/cam/fake_uvc_desc-640x480.bin"
+cp -f "$SCRIPT_DIR/gbos/cam/effect_config_usb.json" "$GBOSSYS/gbos/cam/effect_config_usb.json"
+cp -f "$SCRIPT_DIR/gbos/kmod/v4l2loopback.ko" "$GBOSSYS/gbos/kmod/v4l2loopback.ko"
+chmod 755 "$GBOSSYS/gbos/cam-bridge.sh" "$GBOSSYS/gbos/cam/v4l2copy" 2>/dev/null || true
+say "已安装相机桥接文件 (cam-bridge.sh, cam/v4l2copy, fake_uvc_desc, effect_config, v4l2loopback.ko)"
+
+if grep -q 'gbos_cambridge' "$HOOK"; then
+  say "hook.sh 已有 gbos_cambridge 服务，跳过"
+else
+  say "正在给 hook.sh 添加 gbos_cambridge 服务..."
+  if ! grep -q '^# Sound diagnostics' "$HOOK"; then
+    fail "hook.sh 里没找到 '# Sound diagnostics' 锚点，无法自动打补丁（相机）。"
+  fi
+  sed -i '/^# Sound diagnostics/i\
+# Huawei MateBook 14s camera bridge: USB UVC camera -> fake UVC 0408:4052 via v4l2loopback (lazy feeder).\
+service gbos_cambridge /system/bin/sh /postinstall/gbos/cam-bridge.sh\
+    user root\
+    group root audio camera usb\
+    seclabel u:r:shell:s0\
+' "$HOOK"
+  if grep -q '^    start gbos_hdafix$' "$HOOK"; then
+    sed -i '/^    start gbos_hdafix$/a\    start gbos_cambridge' "$HOOK"
+  else
+    sed -i '/^    start gbos_aidiag$/a\    start gbos_cambridge' "$HOOK"
+  fi
+  say "hook.sh 已增加 gbos_cambridge 服务"
 fi
 
 # ---------- 6. 内核 ----------

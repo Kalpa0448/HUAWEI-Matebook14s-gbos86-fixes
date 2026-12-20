@@ -1,14 +1,15 @@
-# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 fix pack: sound + persistent storage
+# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 fix pack: sound + persistent storage + camera
 
-Two fixes for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x14f11f87`)
+Three fixes for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x14f11f87`)
 running **gbOS86** (Googlebook OS, Android 17 x86_64, kernel `6.18.21-gbos-whl`):
 
 1. **Sound** — restore speaker output (kernel + codec verb script)
 2. **Persistent storage** — move `/data` from RAM (tmpfs) to an on-disk `GBOS_DATA` partition,
    so data survives reboots
+3. **Camera** — make the built-in USB camera work in camera apps (v4l2loopback fake-UVC bridge, see section 10)
 
-After installation: everything happens automatically at boot. You get sound, and `/data` is
-on the SSD — no manual scripts needed.
+After installation: everything happens automatically at boot. You get sound, `/data` is on the
+SSD and the camera works — no manual scripts needed.
 
 ---
 
@@ -30,12 +31,14 @@ What the script does automatically:
 4. Adds the boot service `gbos_hdafix` to `hook.sh`
 5. Replaces the kernel with one carrying `snd_intel_dspcfg.dsp_driver=1` (`kernel/BOOTX64.EFI`)
 6. Adds `FROM=nvme` to `hook.sh` if missing and a `GBOS_DATA` partition exists (see section 9)
+7. Camera bridge: installs `gbos/cam-bridge.sh`, `gbos/cam/*`, `gbos/kmod/v4l2loopback.ko` and adds the
+   `gbos_cambridge` boot service to `hook.sh` (see section 10)
 
-Then reboot → pick gbOS86 in GRUB → play a song — you should have sound.
+Then reboot → pick gbOS86 in GRUB → play a song (sound), open a camera app with Camera2 API enabled (camera).
 
 > ⚠️ **After a gbOS86 system update**: an update overwrites `hook.sh` and `BOOTX64.EFI`.
-> Simply run `sudo bash install.sh` again — it restores both the sound fix and
-> `/data` persistence (`FROM=nvme`).
+> Simply run `sudo bash install.sh` again — it restores the sound fix,
+> `/data` persistence (`FROM=nvme`) and the camera bridge.
 
 Options: `--force` (continue even if the machine model doesn't match),
 `--no-kernel` (install only the codec fix, keep the current kernel).
@@ -321,3 +324,103 @@ grep -E "data:|metadata:|FROM=nvme" /postinstall/gbos/logs/boot-N/stage0-dmesg.t
 ```
 
 Or simply create a file in `/data` and see whether it's still there after a reboot.
+
+## 10. Camera (built-in USB UVC camera)
+
+### Symptom
+
+Camera apps (Open Camera, ...) cannot open the camera in gbOS86:
+
+```
+E Camera2-Parameters: generated preview size list is empty!!
+E Camera2Client: initializeImpl: Camera 0: unable to build defaults: Invalid argument (-22)
+E CameraService: connectHelper: Could not initialize client from HAL.
+```
+
+and the HAL log shows:
+
+```
+camera_hal_usb: camera_characteristics.rs:350: no available format on 30c9/0041/0005
+camera_hal_usb: provider.rs:169: failed to get CameraCharacteristics (failed to init metadata)
+```
+
+In Ubuntu the camera works fine (kernel `uvcvideo`, `/dev/video0..3`).
+
+### Root cause (several layers)
+
+1. The camera is a **USB UVC camera** (LuxVision `30c9:0041`, USB Camera + IR Camera); the kernel
+   uvcvideo driver works.
+2. Google's USB camera HAL (Rust `hal_usb`,
+   `android.hardware.camera.provider-usb-service.android-desktop`) reads the UVC descriptors/formats
+   (YUYV + MJPG, 1280x720@10 ... 848x480@15 ... 640x480@30) but then fails with `no available format`
+   -> `failed to init metadata`, so the registered camera metadata is incomplete and cannot be opened.
+3. If the app uses the **Camera1 (legacy) API**, the camera service's api1 `Parameters` additionally
+   filters preview sizes by `ANDROID_SCALER_AVAILABLE_MIN_FRAME_DURATIONS` (min frame duration must be
+   <= 1e9/29.97 ~ 33.37 ms); failing that gives `generated preview size list is empty`.
+   **Using the Camera2 API works around it** (Open Camera: Settings -> Camera API -> Camera2 API).
+4. The video-chat effects pipeline **VcEffects** (MediaPipe) tries to create an EGL GLES3 context when
+   a session starts and fails on this machine (`EGL_BAD_CONTEXT` -> `FAILED TO INITIALIZE`), so the
+   session is closed immediately. Removing VcEffects/AutoFraming from `effect_config_usb.json`
+   (keeping only the `common_post_process.json` Include) fixes that.
+
+### Fix: v4l2loopback fake-UVC bridge
+
+Same idea gbos-x86 uses for the Latitude 7320:
+
+1. `insmod v4l2loopback.ko` (`/dev/video64`, 640x480, `exclusive_caps=1`)
+2. Build a fake USB tree and make it the **whole `/sys/class/video4linux` directory** (not just a
+   bind-mount of one node):
+   ```
+   /data/local/tmp/camfake2/
+   ├── class/video64 → usb_dev/intf/video4linux/video64
+   └── usb_dev/
+       ├── descriptors              # 640x480 YUYV UVC descriptor (fake_uvc_desc-640x480.bin)
+       └── intf/
+           ├── uevent               # DRIVER=uvcvideo, PRODUCT=408/4052/100 ...
+           └── video4linux/video64/  # name/index/dev + device→intf
+   ```
+   The HAL reads `/sys/class/video4linux/<node>/../../../descriptors` and `<node>/device/uevent`, so
+   `video64` must be a **symlink to the real directory** (three levels up == `usb_dev/`).
+   Fake identity `0408:4052` (Quanta YHVA-5, listed in the HAL's
+   `/vendor/etc/camera/internal_usb_camera_info.txtpb` -> treated as a front camera, facing FRONT, LIMITED).
+3. `cam/v4l2copy` copies 640x480 YUYV frames from `/dev/video0` to `/dev/video64`.
+   **Lazy**: it polls v4l2loopback's read-only `readers_active` control
+   (`(V4L2_CID_USER_BASE | 0xf000) + 4`) to see if an app is reading `/dev/video64`; with no reader it
+   `STREAMOFF`s and closes `/dev/video0` (**camera LED off**) and restarts when an app opens it.
+   Default idle timeout 2 s.
+4. bind-mount the modified `effect_config_usb.json` (no VcEffects/AutoFraming) over
+   `/vendor/etc/camera/effect_config_usb.json`
+5. Restart `vendor.camera.provider-usb` and `cameraserver` so the HAL enumerates again.
+
+### Important pitfall: mount namespace
+
+**`mount` from the gbOS shell is only visible to that shell** (Android shells and init-started services
+have different mount namespaces). The mounts must be done by a service running in the **init namespace**:
+
+- add `service gbos_cambridge /system/bin/sh /postinstall/gbos/cam-bridge.sh` to `gbos.rc`
+  (`user root`, `group root audio camera usb`, `seclabel u:r:shell:s0`)
+- `start gbos_cambridge` in the `on property:sys.boot_completed=1` block
+- the script (in init ns) does insmod / mounts / HAL restart, so the provider sees them
+
+### Files
+
+| Repo file | Goes to GBOSSYS |
+|---|---|
+| `gbos/cam-bridge.sh` | `gbos/cam-bridge.sh` |
+| `gbos/cam/v4l2copy` (source `v4l2copy.c`) | `gbos/cam/v4l2copy` |
+| `gbos/cam/fake_uvc_desc-640x480.bin` | `gbos/cam/` |
+| `gbos/cam/effect_config_usb.json` | `gbos/cam/` |
+| `gbos/kmod/v4l2loopback.ko` | `gbos/kmod/` |
+
+`install.sh` installs all of them and adds the `gbos_cambridge` service to `hook.sh`.
+
+### Usage
+
+- The camera app must use the **Camera2 API** (Open Camera: Settings -> Camera API -> Camera2 API)
+- The LED stays off at boot, turns on while the camera app is open, and turns off a few seconds after it closes
+
+### Verify
+
+- `dumpsys media.camera` -> one camera (`device@1.0/usb/0`, facing FRONT, LIMITED)
+- logcat `camera_hal_usb`: `adding UVCDevice { id: 0, vendor_id: "0408", product_id: "4052", ... facing: "front" ... }`
+- `/data/local/tmp/v4l2copy.log`: `src streaming on` / `src stopped (idle)`

@@ -1,12 +1,13 @@
-# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集：声音 + 存储持久化
+# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集：声音 + 存储持久化 + 相机
 
 给 HUAWEI MateBook 14s（HKF-WXX / M1010，Conexant HDA codec `0x14f11f87`）在 **gbOS86**
-（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）上的两个修复：
+（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）上的三个修复：
 
 1. **声音**：恢复扬声器输出（内核 + codec verb 脚本）
 2. **存储持久化**：`/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据
+3. **相机**：让内置 USB 摄像头在相机 App 里能出画面（v4l2loopback 假 UVC 桥接，见第 10 节）
 
-修复后：开机自动生效，有声音、数据也在硬盘上，无需手动运行任何脚本。
+修复后：开机自动生效，有声音、数据也在硬盘上、相机可用，无需手动运行任何脚本。
 
 🌐 **English documentation: [README.en.md](README.en.md)**
 
@@ -30,11 +31,12 @@ sudo bash install.sh
 4. 给 `hook.sh` 加上开机服务 `gbos_hdafix`
 5. 换上带 `snd_intel_dspcfg.dsp_driver=1` 的内核（`kernel/BOOTX64.EFI`）
 6. 如果 `hook.sh` 里没有 `FROM=nvme` 且存在 `GBOS_DATA` 分区，补上 `/data` 持久化（见第 9 节）
+7. 相机桥接：装 `gbos/cam-bridge.sh`、`gbos/cam/*`、`gbos/kmod/v4l2loopback.ko`，给 `hook.sh` 加 `gbos_cambridge` 开机服务（见第 10 节）
 
-完成后重启 → GRUB 选 gbOS86 → 放歌，应该有声音了。
+完成后重启 → GRUB 选 gbOS86 → 放歌有声音；打开相机 App（需开 Camera2 API）有画面。
 
 > ⚠️ **gbOS86 系统更新（Update）之后**：更新会覆盖 `hook.sh` 和 `BOOTX64.EFI`，
-> 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复和 `/data` 持久化（`FROM=nvme`）。
+> 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复、`/data` 持久化（`FROM=nvme`）和相机桥接。
 
 参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）。
 
@@ -307,3 +309,101 @@ grep -E "data:|metadata:|FROM=nvme" /postinstall/gbos/logs/boot-N/stage0-dmesg.t
 ```
 
 或直接看 `/data` 会不会重启后保留文件。
+
+## 10. 相机（内置 USB UVC 摄像头）
+
+### 现象
+
+gbOS86 里相机 App（Open Camera 等）打不开相机：
+
+```
+E Camera2-Parameters: generated preview size list is empty!!
+E Camera2Client: initializeImpl: Camera 0: unable to build defaults: Invalid argument (-22)
+E CameraService: connectHelper: Could not initialize client from HAL.
+```
+
+HAL 日志则有：
+
+```
+camera_hal_usb: camera_characteristics.rs:350: no available format on 30c9/0041/0005
+camera_hal_usb: provider.rs:169: failed to get CameraCharacteristics (failed to init metadata)
+```
+
+Ubuntu 里相机完全正常（内核 `uvcvideo` 认到 `/dev/video0..3`）。
+
+### 根因（几层叠在一起）
+
+1. 这台机器的相机是 **USB UVC 摄像头**（LuxVision `30c9:0041`，USB Camera + IR Camera），
+   内核 uvcvideo 驱动正常。
+2. gbOS 的 Google USB camera HAL（Rust `hal_usb`，`android.hardware.camera.provider-usb-service.android-desktop`）
+   能读到 UVC 描述符/格式（YUYV + MJPG，1280x720@10 … 848x480@15 … 640x480@30），
+   但 `getCameraCharacteristics` 时报 `no available format` → `failed to init metadata`
+   → 注册出来的相机元数据不完整，打不开。
+3. 相机 App 如果用 **Camera1 (legacy) API**：摄像头服务 api1 的 `Parameters` 还会按
+   `ANDROID_SCALER_AVAILABLE_MIN_FRAME_DURATIONS` 过滤预览尺寸（要求最小帧时长 ≤ 1e9/29.97 ≈ 33.37 ms），
+   过不了就会 `generated preview size list is empty`。**改用 Camera2 API 即可**（Open Camera：
+   设置 → Camera API → Camera2 API）。
+4. 视频聊天特效管道 **VcEffects**（MediaPipe）在会话建立时要创建 EGL GLES3 上下文，本机建不起来
+   （`EGL_BAD_CONTEXT` → `FAILED TO INITIALIZE`）→ 会话马上被关。把 `effect_config_usb.json` 里的
+   VcEffects/AutoFraming 去掉即可（只留 `common_post_process.json` 的 Include）。
+
+### 解决：v4l2loopback 假 UVC 桥接
+
+仿照 gbos-x86 给 Latitude 7320 做的办法：
+
+1. `insmod v4l2loopback.ko`（`/dev/video64`，640x480，`exclusive_caps=1`）
+2. 造一个假 USB 树并把它做成 **`/sys/class/video4linux` 目录**（不是只 bind 节点）：
+   ```
+   /data/local/tmp/camfake2/
+   ├── class/video64 → usb_dev/intf/video4linux/video64
+   └── usb_dev/
+       ├── descriptors              # 640x480 YUYV 的 UVC 描述符 (fake_uvc_desc-640x480.bin)
+       └── intf/
+           ├── uevent               # DRIVER=uvcvideo, PRODUCT=408/4052/100 ...
+           └── video4linux/video64/  # name/index/dev + device→intf
+   ```
+   - HAL 枚举时会读 `/sys/class/video4linux/<node>/../../../descriptors` 和 `<node>/device/uevent`，
+     所以 `video64` 要是指向真实目录的**符号链接**（向上三级 == `usb_dev/`）
+   - 假身份用 `0408:4052`（Quanta YHVA-5，在 HAL 的 `/vendor/etc/camera/internal_usb_camera_info.txtpb`
+     里 → 被当作前置摄像头，facing FRONT，LIMITED）
+3. `cam/v4l2copy` 把 `/dev/video0` 的 640x480 YUYV 帧喂给 `/dev/video64`
+   - **懒加载**：用 v4l2loopback 的只读控制 `readers_active`（`(V4L2_CID_USER_BASE | 0xf000) + 4`）
+     判断有没有 App 在读 `/dev/video64`；没人看就 `STREAMOFF` + 关 `/dev/video0`
+     （**相机指示灯灭**），有 App 打开再自动开始。默认空闲 2 秒停。
+4. bind-mount `effect_config_usb.json`（去掉 VcEffects/AutoFraming）到 `/vendor/etc/camera/effect_config_usb.json`
+5. 重启 `vendor.camera.provider-usb` 和 `cameraserver` 让 HAL 重新枚举
+
+### ⚠️ 关键坑：mount namespace
+
+**在 gbOS 终端里 `mount` 只对终端自己可见**（Android 的 shell 与 init 启动的服务在不同 mount namespace）。
+所以这些 mount 必须由 **init namespace 里运行的服务** 做：
+
+- `gbos.rc` 里加 `service gbos_cambridge /system/bin/sh /postinstall/gbos/cam-bridge.sh`
+  （`user root`，`group root audio camera usb`，`seclabel u:r:shell:s0`）
+- 在 `on property:sys.boot_completed=1` 里 `start gbos_cambridge`
+- 脚本在 init namespace 里 insmod / mount / 重启 HAL → provider 才看得到
+
+（也可以用 `run.sh` 反向通道：gbos_sync 服务也是 init namespace 的——调试时用过。）
+
+### 文件
+
+| 仓库文件 | 放到 GBOSSYS |
+|---|---|
+| `gbos/cam-bridge.sh` | `gbos/cam-bridge.sh` |
+| `gbos/cam/v4l2copy`（源码 `v4l2copy.c`）| `gbos/cam/v4l2copy` |
+| `gbos/cam/fake_uvc_desc-640x480.bin` | `gbos/cam/` |
+| `gbos/cam/effect_config_usb.json` | `gbos/cam/` |
+| `gbos/kmod/v4l2loopback.ko` | `gbos/kmod/` |
+
+`install.sh` 会自动装好这些文件并给 `hook.sh` 加 `gbos_cambridge` 服务。
+
+### 使用
+
+- 相机 App 要开 **Camera2 API**（Open Camera：设置 → Camera API → Camera2 API）
+- 开机时指示灯不亮；打开相机时亮，退出相机后几秒灭
+
+### 验证
+
+- `dumpsys media.camera` → 1 个相机（`device@1.0/usb/0`，facing FRONT，hardware level LIMITED）
+- logcat 里 `camera_hal_usb` 有 `adding UVCDevice { id: 0, vendor_id: "0408", product_id: "4052", ... facing: "front" ... }`
+- `/data/local/tmp/v4l2copy.log`：`src streaming on` / `src stopped (idle)`
