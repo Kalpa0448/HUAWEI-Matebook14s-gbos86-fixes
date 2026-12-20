@@ -597,8 +597,13 @@ edit the two URLs in `captive-portal.sh`.
 ### Outside China
 
 This step only makes sense behind the GFW (Google's validation URLs are unreachable there).
-Outside China you do not need it — skip it by adding `--no-captive-portal`:
+Outside China you do not need it.
+
+- Running `sudo bash install.sh` interactively **asks once**: `改成国内验证地址？[Y/n]` —
+  answer `n` to skip (keep Google defaults); Enter / `Y` switches to the domestic URL
+- Or pass a flag explicitly (no prompt): `--no-captive-portal` skips; `--captive-portal` applies it
+- Non-interactive runs (stdin is not a terminal, e.g. pipes/scripts) do not ask and default to `Y` (domestic)
 
 ```bash
-sudo bash install.sh --no-captive-portal
+sudo bash install.sh --no-captive-portal   # outside China
 ```

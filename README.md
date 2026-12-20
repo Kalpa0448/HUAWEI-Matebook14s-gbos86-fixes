@@ -573,9 +573,13 @@ service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh
 
 ### 国外用户
 
-这一步只对中国大陆网络环境有意义（Google 的验证地址在国内被墙）。在国外使用时不需要改，
-运行一键安装脚本时加 `--no-captive-portal` 即可跳过：
+这一步只对中国大陆网络环境有意义（Google 的验证地址在国内被墙）。在国外使用时不需要改。
+
+- 直接运行 `sudo bash install.sh` 时（交互终端）会**询问一次**：
+  `改成国内验证地址？[Y/n]` —— 选 `n` 就跳过（保留 Google 默认）；直接回车 / 选 `Y` 则改成国内地址
+- 也可以显式传参（不询问）：`--no-captive-portal` 跳过；`--captive-portal` 直接改
+- 非交互运行（stdin 不是终端，比如管道/脚本里）不会询问，默认按 `Y`（改国内）
 
 ```bash
-sudo bash install.sh --no-captive-portal
+sudo bash install.sh --no-captive-portal   # 国外用户
 ```

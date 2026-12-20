@@ -9,6 +9,7 @@
 #      --force               机型不匹配也继续
 #      --no-kernel           只装 codec 修复脚本，不换内核
 #      --no-captive-portal   跳过 captive portal 修改（保留 Google 默认网络验证地址，国外用户用）
+#      --captive-portal      不询问，直接改成国内网络验证地址（交互运行时会问 Y/n）
 #
 #  它做的事：
 #    1. 找到 GBOSSYS 分区（标签 GBOSSYS）
@@ -29,11 +30,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FORCE=0
 NO_KERNEL=0
 NO_CAPTIVE=0
+CAPTIVE_SET=0
 for a in "$@"; do
   case "$a" in
     --force) FORCE=1 ;;
     --no-kernel) NO_KERNEL=1 ;;
-    --no-captive-portal) NO_CAPTIVE=1 ;;
+    --no-captive-portal) NO_CAPTIVE=1; CAPTIVE_SET=1 ;;
+    --captive-portal) NO_CAPTIVE=0; CAPTIVE_SET=1 ;;
     *) echo "未知参数: $a"; exit 1 ;;
   esac
 done
@@ -274,8 +277,23 @@ fi
 # 装 captive-portal.sh，并给 hook.sh 加 gbos_captiveportal 开机服务：boot_completed 后用 settings 把
 # captive_portal_http_url / https_url / fallback_url 设成小米 MIUI 的 generate_204。
 # 国外用户传 --no-captive-portal 可跳过这一步（保留 Google 默认验证地址）。
+# 没给 --captive-portal / --no-captive-portal 且是交互终端时，询问一下（国外用户可选 N）
+if [ "$CAPTIVE_SET" != 1 ] && [ -t 0 ]; then
+  echo
+  echo "============================================================"
+  echo " Captive portal（网络验证 / 网络图标感叹号）"
+  echo "   把网络验证地址从 Google 默认（国内被墙）改成国内可访问的（小米 MIUI generate_204），"
+  echo "   国内网络下可去掉网络图标的 '!'。"
+  echo "   国内用户 -> Y    国外用户（不需要）-> n"
+  read -r -p " 改成国内验证地址？[Y/n] " _ans || _ans=""
+  case "${_ans:-Y}" in
+    n|N|no|No|NO) NO_CAPTIVE=1 ;;
+  esac
+  echo "============================================================"
+fi
+
 if [ "$NO_CAPTIVE" = 1 ]; then
-  say "--no-captive-portal: 跳过 captive portal（保留 Google 默认网络验证地址）"
+  say "跳过 captive portal（保留 Google 默认网络验证地址）"
 else
 cp -f "$SCRIPT_DIR/gbos/captive-portal.sh" "$GBOSSYS/gbos/captive-portal.sh"
 chmod 755 "$GBOSSYS/gbos/captive-portal.sh" 2>/dev/null || true
