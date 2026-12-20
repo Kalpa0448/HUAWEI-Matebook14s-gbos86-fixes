@@ -52,7 +52,7 @@ sudo bash install.sh
 > ⚠️ **gbOS86 系统更新（Update）之后**：更新会覆盖 `hook.sh` 和 `BOOTX64.EFI`，
 > 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复、`/data` 持久化（`FROM=nvme`）、相机桥接和 USB 外接存储。
 
-参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）。
+参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）、`--no-captive-portal`（跳过 captive portal 改动，保留 Google 默认网络验证地址——**国外用户请加这个**）。
 
 下面第 4 节是手动安装步骤，供想了解细节的人参考。
 
@@ -570,3 +570,12 @@ service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh
 - 看 boot 日志目录的 `captive-portal.txt`，`http_url` 等应为 `connect.rom.miui.com/generate_204`
 - `settings get global captive_portal_http_url` 返回上面的值
 - 联网后图标不再有感叹号
+
+### 国外用户
+
+这一步只对中国大陆网络环境有意义（Google 的验证地址在国内被墙）。在国外使用时不需要改，
+运行一键安装脚本时加 `--no-captive-portal` 即可跳过：
+
+```bash
+sudo bash install.sh --no-captive-portal
+```

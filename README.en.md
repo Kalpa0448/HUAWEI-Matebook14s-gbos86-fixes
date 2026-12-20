@@ -54,7 +54,8 @@ What the script does automatically:
 > `/data` persistence (`FROM=nvme`), the camera bridge and USB storage.
 
 Options: `--force` (continue even if the machine model doesn't match),
-`--no-kernel` (install only the codec fix, keep the current kernel).
+`--no-kernel` (install only the codec fix, keep the current kernel),
+`--no-captive-portal` (skip the captive portal change, keep Google's default network validation URLs — **use this outside China**).
 
 Section 4 below has the manual steps for people who want the details.
 
@@ -592,3 +593,12 @@ edit the two URLs in `captive-portal.sh`.
 - `captive-portal.txt` in the boot log dir shows `connect.rom.miui.com/generate_204`
 - `settings get global captive_portal_http_url` returns that URL
 - the `!` mark is gone after connecting
+
+### Outside China
+
+This step only makes sense behind the GFW (Google's validation URLs are unreachable there).
+Outside China you do not need it — skip it by adding `--no-captive-portal`:
+
+```bash
+sudo bash install.sh --no-captive-portal
+```

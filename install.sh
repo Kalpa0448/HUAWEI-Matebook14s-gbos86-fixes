@@ -6,8 +6,9 @@
 #      sudo bash install.sh
 #
 #  可选参数：
-#      --force     机型不匹配也继续
-#      --no-kernel 只装 codec 修复脚本，不换内核
+#      --force               机型不匹配也继续
+#      --no-kernel           只装 codec 修复脚本，不换内核
+#      --no-captive-portal   跳过 captive portal 修改（保留 Google 默认网络验证地址，国外用户用）
 #
 #  它做的事：
 #    1. 找到 GBOSSYS 分区（标签 GBOSSYS）
@@ -27,10 +28,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FORCE=0
 NO_KERNEL=0
+NO_CAPTIVE=0
 for a in "$@"; do
   case "$a" in
     --force) FORCE=1 ;;
     --no-kernel) NO_KERNEL=1 ;;
+    --no-captive-portal) NO_CAPTIVE=1 ;;
     *) echo "未知参数: $a"; exit 1 ;;
   esac
 done
@@ -266,10 +269,14 @@ else
   say "hook.sh 里没找到触摸板 IDC 的 Change_Timeout 锚点，跳过触摸板调参"
 fi
 
-# ---------- 5f. Captive portal（网络验证）地址改成国内 ----------------
+# ---------- 5f. Captive portal（网络验证）地址改成国内（可选，--no-captive-portal 跳过） ----------
 # 默认的 connectivitycheck.gstatic.com 在国内被墙 → 网络验证失败 → 状态栏/网络图标出现感叹号（"!"）。
 # 装 captive-portal.sh，并给 hook.sh 加 gbos_captiveportal 开机服务：boot_completed 后用 settings 把
 # captive_portal_http_url / https_url / fallback_url 设成小米 MIUI 的 generate_204。
+# 国外用户传 --no-captive-portal 可跳过这一步（保留 Google 默认验证地址）。
+if [ "$NO_CAPTIVE" = 1 ]; then
+  say "--no-captive-portal: 跳过 captive portal（保留 Google 默认网络验证地址）"
+else
 cp -f "$SCRIPT_DIR/gbos/captive-portal.sh" "$GBOSSYS/gbos/captive-portal.sh"
 chmod 755 "$GBOSSYS/gbos/captive-portal.sh" 2>/dev/null || true
 say "已安装 captive-portal.sh"
@@ -297,6 +304,7 @@ service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh\
     sed -i '/^    start gbos_aidiag$/a\    start gbos_captiveportal' "$HOOK"
   fi
   say "hook.sh 已增加 gbos_captiveportal 服务"
+fi
 fi
 
 # ---------- 6. 内核 ----------
