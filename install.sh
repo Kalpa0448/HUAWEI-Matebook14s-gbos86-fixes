@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化 + 相机 + USB 外接存储）一键安装脚本
+#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化 + 相机 + USB 外接存储 + 触摸板）一键安装脚本
 #
 #  用法（在 Ubuntu / 任意能访问硬盘的 Linux 里，要有 root 权限）：
 #      sudo bash install.sh
@@ -19,6 +19,7 @@
 #    7. 相机桥接：v4l2loopback + 假 UVC 0408:4052（cam-bridge.sh、cam/*、kmod/v4l2loopback.ko）
 #       + 给 hook.sh 加 gbos_cambridge 开机服务（懒加载 feeder：相机 App 用的时候才开摄像头）
 #    8. USB 外接存储：改 hook.sh 的 vold USB 规则判断（只对 USB 启动盘删规则；NVMe 安装保留 → 外接 USB 存储可用）
+#    9. 触摸板：给 hook.sh 的触摸板 IDC 加 Tap_Move_Distance=1.3 / Tap_Timeout=0.18 / Tap_Drag_Enable=1（对齐 Ubuntu libinput）
 # ============================================================
 set -euo pipefail
 
@@ -229,6 +230,39 @@ p.write_text(s)
 print("vold block patched")
 PYEOF
   say "hook.sh vold 段已修改（NVMe 安装保留 vold USB 规则）"
+fi
+
+# ---------- 5e. 触摸板：tap-to-click 阈值对齐 Ubuntu（libinput 默认 1.3mm / 0.18s）+ tap-and-drag ----------
+# hook.sh 生成的 IDC 原有 gestureProp 只有 Drumroll_Suppression_Enable / Change_Timeout。
+# libchrome-gestures 的默认 Tap Move Distance 2.0mm、Tap Timeout 0.2s 会让“滑一下”被识别成点击；
+# 改成 Ubuntu/libinput 的默认值 1.3mm / 0.18s，并打开 Tap Drag（GNOME tap-and-drag=true）。
+if grep -q 'gestureProp.Tap_Move_Distance' "$HOOK"; then
+  say "hook.sh 已有触摸板 tap 调参，跳过"
+elif grep -q 'gestureProp.Change_Timeout = 0.02' "$HOOK"; then
+  command -v python3 >/dev/null 2>&1 || fail "需要 python3 来改 hook.sh 的触摸板 IDC 行（或按 README 第 12 节手动改）"
+  say "正在改 hook.sh：触摸板 tap 阈值对齐 Ubuntu（1.3mm / 0.18s）+ tap-and-drag..."
+  python3 - "$HOOK" <<'PYEOF'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+if "gestureProp.Tap_Move_Distance" in s:
+    print("already patched")
+    sys.exit(0)
+needle = r"gestureProp.Change_Timeout = 0.02\n"
+if needle not in s:
+    print("touchpad idc anchor not found")
+    sys.exit(3)
+rep = (r"gestureProp.Change_Timeout = 0.02\n"
+       r"gestureProp.Tap_Move_Distance = 1.3\n"
+       r"gestureProp.Tap_Timeout = 0.18\n"
+       r"gestureProp.Tap_Drag_Enable = 1\n")
+s = s.replace(needle, rep, 1)
+p.write_text(s)
+print("touchpad idc patched")
+PYEOF
+  say "hook.sh 触摸板 IDC 已更新"
+else
+  say "hook.sh 里没找到触摸板 IDC 的 Change_Timeout 锚点，跳过触摸板调参"
 fi
 
 # ---------- 6. 内核 ----------

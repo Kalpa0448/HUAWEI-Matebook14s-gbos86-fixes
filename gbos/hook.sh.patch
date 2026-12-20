@@ -1,5 +1,5 @@
 --- a/hook.sh	2026-12-18 00:06:34.000000000 +0800
-+++ b/hook.sh	2026-12-20 23:44:00.000000000 +0800
++++ b/hook.sh	2026-12-21 00:27:30.000000000 +0800
 @@ -7,6 +7,15 @@
    sync 2>/dev/null || true
  fi
@@ -16,7 +16,27 @@
  # Library patches. patched/MANIFEST (written by tools/port_build.py) has one line per patch: kind, the path in the Android root
  # (/new/...), the sha256 of the exact original the patch was made from, and the patched file (relative to gbos/). A patch is
  # bound only over a file with that hash, so a new Google build never gets a stale patch: the line says "NOT patched" and shows
-@@ -291,6 +300,18 @@
+@@ -251,6 +260,10 @@
+   # (40-160 ms) never moves the cursor (Dell Inspiron 14 Plus 7440, Goodix 27C6:0D53, issue 17). Android reads a per-device IDC file
+   # from /data/system/devices/idc/Vendor_<vid>_Product_<pid>.idc: one is written for every non-USB touchpad found now, at post-fs-data.
+   # TOUCHPAD_FLICK=0 in gbos.cfg turns it off.
++  # Tap-to-click tuning (MateBook 14s Goodix touchpad: a short slide was often taken as a click):
++  # libchrome-gestures defaults are Tap Move Distance 2.0 mm and Tap Timeout 0.2 s; set to
++  # Ubuntu/libinput defaults: 1.3 mm / 0.18 s, plus Tap Drag Enable = 1 (GNOME tap-and-drag=true).
++  # Tighter: 0.8 / 0.12. gestureProp.Tap_Enable = 0 disables tap-to-click.
+   # The Trusty security VM never answers here (software KeyMint/Gatekeeper replace it) but spins one CPU core at 100%: stopped once
+   # booted. TRUSTY_VM=1 in gbos.cfg keeps it running (for debugging).
+   if [ "${TRUSTY_VM:-0}" = 1 ]; then TRUSTYSTOP="# gbos: Trusty VM kept (TRUSTY_VM=1)"; else TRUSTYSTOP="stop trusty_security_protected_vm_launcher"; fi
+@@ -258,7 +271,7 @@
+   if [ "${TOUCHPAD_FLICK:-1}" != 0 ]; then
+     for tp in $(gbos_touchpads); do
+       IDCN=Vendor_${tp%:*}_Product_${tp#*:}.idc
+-      printf 'device.internal = 1\ntouch.deviceType = touchPad\ngestureProp.Drumroll_Suppression_Enable = 0\ngestureProp.Change_Timeout = 0.02\n' > $L/$IDCN \
++      printf 'device.internal = 1\ntouch.deviceType = touchPad\ngestureProp.Drumroll_Suppression_Enable = 0\ngestureProp.Change_Timeout = 0.02\ngestureProp.Tap_Move_Distance = 1.3\ngestureProp.Tap_Timeout = 0.18\ngestureProp.Tap_Drag_Enable = 1\n' > $L/$IDCN \
+         && IDCRC="$IDCRC
+     copy /postinstall/gbos/logs/boot-$N/$IDCN /data/system/devices/idc/$IDCN
+     chown system system /data/system/devices/idc/$IDCN
+@@ -291,6 +304,18 @@
      group root
      seclabel u:r:shell:s0
  
@@ -35,7 +55,7 @@
  # Sound diagnostics, 60 s after boot: ALSA cards/PCMs/codec (incl. control names) and audioserver state.
  service gbos_audiodiag /system/bin/sh -c "sleep 60; cd /proc/asound; ( head -n 3000 cards pcm devices card*/id card*/codec*; ls -l /dev/snd; grep '^N: Name' /proc/bus/input/devices; dumpsys media.audio_flinger; dumpsys media.audio_policy ) > /postinstall/gbos/logs/boot-$N/audio.txt 2>&1; sh /postinstall/gbos/audio/mixdiag.sh $N"
      user root
-@@ -327,6 +348,8 @@
+@@ -327,6 +352,8 @@
      start gbos_wmsize
      start gbos_displaydiag
      start gbos_aidiag
@@ -44,7 +64,7 @@
      start gbos_ksu
  
  # update_engine runs normally to satisfy GMS binder without crashing
-@@ -583,12 +606,26 @@
+@@ -583,12 +610,26 @@
    echo '<manifest version="9.0" type="device"/>' > /tmp/gatekeeper.xml && mount --bind /tmp/gatekeeper.xml $GK \
      && log "hook: Trusty Gatekeeper hidden, no soft_gk (no lock-screen password)"
  fi

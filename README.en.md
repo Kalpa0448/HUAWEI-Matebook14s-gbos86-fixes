@@ -1,16 +1,24 @@
-# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 fix pack: sound + persistent storage + camera + USB storage
+# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 fix patch
 
-Four fixes for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x14f11f87`)
+Fix patch for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x14f11f87`)
 running **gbOS86** (Googlebook OS, Android 17 x86_64, kernel `6.18.21-gbos-whl`):
 
-1. **Sound** — restore speaker output (kernel + codec verb script)
-2. **Persistent storage** — move `/data` from RAM (tmpfs) to an on-disk `GBOS_DATA` partition,
-   so data survives reboots
-3. **Camera** — make the built-in USB camera work in camera apps (v4l2loopback fake-UVC bridge, see section 10)
-4. **USB storage** — make external USB drives visible to Android (keep vold's USB rule on NVMe installs, see section 11)
+### Sound
+Restore speaker output (kernel + codec verb script, sections 1-8)
 
-After installation: everything happens automatically at boot. You get sound, `/data` is on the
-SSD, the camera works and USB drives work — no manual scripts needed.
+### Persistent storage
+Move `/data` from RAM (tmpfs) to an on-disk `GBOS_DATA` partition, so data survives reboots (section 9)
+
+### Camera
+Make the built-in USB camera work in camera apps (v4l2loopback fake-UVC bridge, section 10)
+
+### USB storage
+Make external USB drives visible to Android (keep vold's USB rule on NVMe installs, section 11)
+
+### Touchpad
+Fix tap-to-click thresholds (match Ubuntu libinput: 1.3 mm / 0.18 s, enable tap-and-drag) so a slide is not a click (section 12)
+
+After installation: everything happens automatically at boot — no manual scripts needed.
 
 ---
 
@@ -37,7 +45,6 @@ What the script does automatically:
 8. USB storage: patches `hook.sh` so vold's USB rule is only removed for a USB boot stick
    (kept on NVMe installs -> external USB storage works, see section 11)
 
-Then reboot → pick gbOS86 in GRUB → play a song (sound), open a camera app with Camera2 API enabled (camera), plug in a USB drive (storage).
 
 > ⚠️ **After a gbOS86 system update**: an update overwrites `hook.sh` and `BOOTX64.EFI`.
 > Simply run `sudo bash install.sh` again — it restores the sound fix,
@@ -489,3 +496,44 @@ fi
 ### ⚠️ Filesystems
 
 The kernel does not have `CONFIG_NTFS3_FS` -> **NTFS drives will not mount**. Use **FAT32 / exFAT**.
+
+## 12. Touchpad (tap-to-click thresholds)
+
+### Symptom
+
+Gliding the finger over the touchpad (to move the cursor) is sometimes taken as a click (left button).
+No such problem in Ubuntu.
+
+### Root cause
+
+The touchpad is a Goodix GXTP7863 (`27C6:01E0`, I2C HID); Android handles it with the
+`libchrome-gestures` gesture engine. Its tap-to-click defaults:
+
+| Property | Default | Meaning |
+|---|---|---|
+| `Tap Move Distance` | 2.0 mm | a press/release moving <= 2 mm still counts as a tap -> click |
+| `Tap Timeout` | 0.2 s | contact shorter than 0.2 s counts as a tap |
+| `Tap Drag Enable` | false | tap-and-drag off by default (GNOME/Ubuntu: on) |
+
+A short slide often falls inside that window and becomes a click.
+
+### Fix
+
+The touchpad IDC that `hook.sh` generates (`/data/system/devices/idc/Vendor_27c6_Product_01e0.idc`)
+now also contains (matching Ubuntu/libinput defaults):
+
+```
+gestureProp.Tap_Move_Distance = 1.3
+gestureProp.Tap_Timeout = 0.18
+gestureProp.Tap_Drag_Enable = 1
+```
+
+i.e. libinput's `DEFAULT_TAP_MOVE_THRESHOLD` = 1.3 mm, `DEFAULT_TAP_TIMEOUT_PERIOD` = 180 ms and
+GNOME's `tap-and-drag=true`.
+
+Stricter: 0.8 / 0.12. To disable tap-to-click entirely add `gestureProp.Tap_Enable = 0`.
+
+### Verify
+
+After boot `/data/system/devices/idc/Vendor_27c6_Product_01e0.idc` contains those three lines;
+gliding no longer clicks, a quick tap still clicks.

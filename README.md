@@ -1,14 +1,24 @@
-# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集：声音 + 存储持久化 + 相机 + USB 外接存储
+# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复补丁
 
 给 HUAWEI MateBook 14s（HKF-WXX / M1010，Conexant HDA codec `0x14f11f87`）在 **gbOS86**
-（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）上的四个修复：
+（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）的修复补丁：
 
-1. **声音**：恢复扬声器输出（内核 + codec verb 脚本）
-2. **存储持久化**：`/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据
-3. **相机**：让内置 USB 摄像头在相机 App 里能出画面（v4l2loopback 假 UVC 桥接，见第 10 节）
-4. **USB 外接存储**：让 Android 能看到 U 盘/移动硬盘（NVMe 安装时保留 vold 的 USB 规则，见第 11 节）
+### 声音
+恢复扬声器输出（内核 + codec verb 脚本，见第 1–8 节）
 
-修复后：开机自动生效，有声音、数据也在硬盘上、相机可用、U 盘也能用，无需手动运行任何脚本。
+### 存储持久化
+`/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据（见第 9 节）
+
+### 相机
+让内置 USB 摄像头在相机 App 里能出画面（v4l2loopback 假 UVC 桥接，见第 10 节）
+
+### USB 外接存储
+让 Android 能看到 U 盘/移动硬盘（NVMe 安装时保留 vold 的 USB 规则，见第 11 节）
+
+### 触摸板
+修正 tap-to-click 阈值（对齐 Ubuntu libinput：1.3 mm / 0.18 s，并开启 tap-and-drag），滑动不再误触点击（见第 12 节）
+
+修复后：开机自动生效，无需手动运行任何脚本。
 
 🌐 **English documentation: [README.en.md](README.en.md)**
 
@@ -35,7 +45,6 @@ sudo bash install.sh
 7. 相机桥接：装 `gbos/cam-bridge.sh`、`gbos/cam/*`、`gbos/kmod/v4l2loopback.ko`，给 `hook.sh` 加 `gbos_cambridge` 开机服务（见第 10 节）
 8. USB 外接存储：改 `hook.sh` 里的 vold USB 规则判断，只对 USB 启动盘删规则（NVMe 安装保留 → 外接 USB 存储可用，见第 11 节）
 
-完成后重启 → GRUB 选 gbOS86 → 放歌有声音；打开相机 App（需开 Camera2 API）有画面；插 U 盘能看到。
 
 > ⚠️ **gbOS86 系统更新（Update）之后**：更新会覆盖 `hook.sh` 和 `BOOTX64.EFI`，
 > 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复、`/data` 持久化（`FROM=nvme`）、相机桥接和 USB 外接存储。
@@ -470,3 +479,41 @@ fi
 ### ⚠️ 文件系统
 
 内核没有开 `CONFIG_NTFS3_FS` → **NTFS 格式的盘挂载不了**，请用 **FAT32 / exFAT**。
+
+## 12. 触摸板（tap-to-click 阈值）
+
+### 现象
+
+在触摸板上滑一下（移动光标），有时会被识别成点击（左键）。Ubuntu 上没这个问题。
+
+### 根因
+
+触摸板是 Goodix GXTP7863（`27C6:01E0`，I2C HID），Android 用 `libchrome-gestures` 手势引擎处理。
+它的 tap-to-click 默认值：
+
+| 属性 | 默认 | 说明 |
+|---|---|---|
+| `Tap Move Distance` | 2.0 mm | 按下到抬手之间位移 ≤ 2 mm 就当 tap → 点击 |
+| `Tap Timeout` | 0.2 s | 接触时间 ≤ 0.2 s 就当 tap |
+| `Tap Drag Enable` | false | tap-and-drag 默认关（GNOME/Ubuntu 是开） |
+
+滑一下的位移/时间正好落在窗口里时，就被识别成点击。
+
+### 修复
+
+`hook.sh` 生成的触摸板 IDC（`/data/system/devices/idc/Vendor_27c6_Product_01e0.idc`）里加上（对齐 Ubuntu/libinput 默认值）：
+
+```
+gestureProp.Tap_Move_Distance = 1.3
+gestureProp.Tap_Timeout = 0.18
+gestureProp.Tap_Drag_Enable = 1
+```
+
+对应 libinput 的 `DEFAULT_TAP_MOVE_THRESHOLD` = 1.3 mm、`DEFAULT_TAP_TIMEOUT_PERIOD` = 180 ms，
+以及 GNOME 的 `tap-and-drag=true`。
+
+想更严可改成 0.8 / 0.12；想完全关掉 tap-to-click 可加 `gestureProp.Tap_Enable = 0`。
+
+### 验证
+
+开机后 `/data/system/devices/idc/Vendor_27c6_Product_01e0.idc` 里有上面三行；滑动不再误触，轻点仍能点击。
