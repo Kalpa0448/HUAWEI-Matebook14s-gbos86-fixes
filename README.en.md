@@ -1,15 +1,16 @@
-# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 fix pack: sound + persistent storage + camera
+# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 fix pack: sound + persistent storage + camera + USB storage
 
-Three fixes for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x14f11f87`)
+Four fixes for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x14f11f87`)
 running **gbOS86** (Googlebook OS, Android 17 x86_64, kernel `6.18.21-gbos-whl`):
 
 1. **Sound** — restore speaker output (kernel + codec verb script)
 2. **Persistent storage** — move `/data` from RAM (tmpfs) to an on-disk `GBOS_DATA` partition,
    so data survives reboots
 3. **Camera** — make the built-in USB camera work in camera apps (v4l2loopback fake-UVC bridge, see section 10)
+4. **USB storage** — make external USB drives visible to Android (keep vold's USB rule on NVMe installs, see section 11)
 
 After installation: everything happens automatically at boot. You get sound, `/data` is on the
-SSD and the camera works — no manual scripts needed.
+SSD, the camera works and USB drives work — no manual scripts needed.
 
 ---
 
@@ -33,12 +34,14 @@ What the script does automatically:
 6. Adds `FROM=nvme` to `hook.sh` if missing and a `GBOS_DATA` partition exists (see section 9)
 7. Camera bridge: installs `gbos/cam-bridge.sh`, `gbos/cam/*`, `gbos/kmod/v4l2loopback.ko` and adds the
    `gbos_cambridge` boot service to `hook.sh` (see section 10)
+8. USB storage: patches `hook.sh` so vold's USB rule is only removed for a USB boot stick
+   (kept on NVMe installs -> external USB storage works, see section 11)
 
-Then reboot → pick gbOS86 in GRUB → play a song (sound), open a camera app with Camera2 API enabled (camera).
+Then reboot → pick gbOS86 in GRUB → play a song (sound), open a camera app with Camera2 API enabled (camera), plug in a USB drive (storage).
 
 > ⚠️ **After a gbOS86 system update**: an update overwrites `hook.sh` and `BOOTX64.EFI`.
 > Simply run `sudo bash install.sh` again — it restores the sound fix,
-> `/data` persistence (`FROM=nvme`) and the camera bridge.
+> `/data` persistence (`FROM=nvme`), the camera bridge and USB storage.
 
 Options: `--force` (continue even if the machine model doesn't match),
 `--no-kernel` (install only the codec fix, keep the current kernel).
@@ -424,3 +427,65 @@ have different mount namespaces). The mounts must be done by a service running i
 - `dumpsys media.camera` -> one camera (`device@1.0/usb/0`, facing FRONT, LIMITED)
 - logcat `camera_hal_usb`: `adding UVCDevice { id: 0, vendor_id: "0408", product_id: "4052", ... facing: "front" ... }`
 - `/data/local/tmp/v4l2copy.log`: `src streaming on` / `src stopped (idle)`
+
+## 11. USB storage (USB flash drives / external disks)
+
+### Symptom
+
+Plugging in a USB drive does nothing in gbOS86: no notification, not visible in the file manager.
+
+### Root cause
+
+The stock `hook.sh` has an unconditional USB-boot protection:
+
+```sh
+# Keep vold off USB disks: its voldmanaged=usb rule picks up this stick ...
+F=/new/vendor/etc/fstab.android-desktop
+grep -v 'voldmanaged=usb' $F > /tmp/fstab.android-desktop \
+  && mount --bind /tmp/fstab.android-desktop $F && log "hook: vold USB rule removed from fstab"
+```
+
+It strips Android vold's USB rule (`/devices/*/usb* auto auto defaults voldmanaged=usb:auto`)
+from `/vendor/etc/fstab.android-desktop`:
+
+- Necessary when **booting from a USB stick** (otherwise vold's `fsck_msdos` "repairs" the FAT
+  while stage0 still has it mounted)
+- But on an **internal NVMe install** the rule is removed too -> vold never sees USB storage
+  (stage0 log confirms: `hook: vold USB rule removed from fstab`)
+- The kernel drivers are fine: `CONFIG_USB_STORAGE=y`, `CONFIG_USB_UAS=y`, VFAT/exFAT present
+
+### Fix
+
+Make the block depend on where the boot disk lives (ported from the newer gbos-x86 hook.sh):
+
+```sh
+F=/new/vendor/etc/fstab.android-desktop
+gbos_vold_usb_ok=1
+if [ -n "${STICK:-}" ]; then
+  gbos_vold_usb_ok=0
+elif [ -n "${DEV:-}" ]; then
+  case $(readlink -f "/sys/class/block/${DEV##*/}" 2>/dev/null) in
+    */usb*) gbos_vold_usb_ok=0 ;;
+  esac
+fi
+if [ "$gbos_vold_usb_ok" = 1 ]; then
+  log "hook: vold USB rule kept (boot disk is internal: external USB storage enabled)"
+else
+  grep -v 'voldmanaged=usb' $F > /tmp/fstab.android-desktop \
+    && mount --bind /tmp/fstab.android-desktop $F && log "hook: vold USB rule removed from fstab (USB boot disk protected)"
+fi
+```
+
+- **USB boot** (`STICK` set, or `DEV`'s sysfs path contains `/usb`) -> rule removed as before
+- **NVMe/internal boot** -> rule kept -> vold mounts external USB drives as public volumes
+
+`STICK` / `DEV` are set by `stage0_init.sh` and visible to `hook.sh` (sourced in the same shell).
+
+### Verify
+
+- stage0 log: `hook: vold USB rule kept (boot disk is internal: external USB storage enabled)`
+- after plugging a drive, vold logs a mount; the file manager shows it
+
+### ⚠️ Filesystems
+
+The kernel does not have `CONFIG_NTFS3_FS` -> **NTFS drives will not mount**. Use **FAT32 / exFAT**.

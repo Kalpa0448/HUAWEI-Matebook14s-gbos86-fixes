@@ -1,13 +1,14 @@
-# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集：声音 + 存储持久化 + 相机
+# HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集：声音 + 存储持久化 + 相机 + USB 外接存储
 
 给 HUAWEI MateBook 14s（HKF-WXX / M1010，Conexant HDA codec `0x14f11f87`）在 **gbOS86**
-（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）上的三个修复：
+（Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）上的四个修复：
 
 1. **声音**：恢复扬声器输出（内核 + codec verb 脚本）
 2. **存储持久化**：`/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据
 3. **相机**：让内置 USB 摄像头在相机 App 里能出画面（v4l2loopback 假 UVC 桥接，见第 10 节）
+4. **USB 外接存储**：让 Android 能看到 U 盘/移动硬盘（NVMe 安装时保留 vold 的 USB 规则，见第 11 节）
 
-修复后：开机自动生效，有声音、数据也在硬盘上、相机可用，无需手动运行任何脚本。
+修复后：开机自动生效，有声音、数据也在硬盘上、相机可用、U 盘也能用，无需手动运行任何脚本。
 
 🌐 **English documentation: [README.en.md](README.en.md)**
 
@@ -32,11 +33,12 @@ sudo bash install.sh
 5. 换上带 `snd_intel_dspcfg.dsp_driver=1` 的内核（`kernel/BOOTX64.EFI`）
 6. 如果 `hook.sh` 里没有 `FROM=nvme` 且存在 `GBOS_DATA` 分区，补上 `/data` 持久化（见第 9 节）
 7. 相机桥接：装 `gbos/cam-bridge.sh`、`gbos/cam/*`、`gbos/kmod/v4l2loopback.ko`，给 `hook.sh` 加 `gbos_cambridge` 开机服务（见第 10 节）
+8. USB 外接存储：改 `hook.sh` 里的 vold USB 规则判断，只对 USB 启动盘删规则（NVMe 安装保留 → 外接 USB 存储可用，见第 11 节）
 
-完成后重启 → GRUB 选 gbOS86 → 放歌有声音；打开相机 App（需开 Camera2 API）有画面。
+完成后重启 → GRUB 选 gbOS86 → 放歌有声音；打开相机 App（需开 Camera2 API）有画面；插 U 盘能看到。
 
 > ⚠️ **gbOS86 系统更新（Update）之后**：更新会覆盖 `hook.sh` 和 `BOOTX64.EFI`，
-> 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复、`/data` 持久化（`FROM=nvme`）和相机桥接。
+> 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复、`/data` 持久化（`FROM=nvme`）、相机桥接和 USB 外接存储。
 
 参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）。
 
@@ -407,3 +409,64 @@ Ubuntu 里相机完全正常（内核 `uvcvideo` 认到 `/dev/video0..3`）。
 - `dumpsys media.camera` → 1 个相机（`device@1.0/usb/0`，facing FRONT，hardware level LIMITED）
 - logcat 里 `camera_hal_usb` 有 `adding UVCDevice { id: 0, vendor_id: "0408", product_id: "4052", ... facing: "front" ... }`
 - `/data/local/tmp/v4l2copy.log`：`src streaming on` / `src stopped (idle)`
+
+## 11. USB 外接存储（U 盘 / 移动硬盘）
+
+### 现象
+
+gbOS86 里插 U 盘/移动硬盘没反应：文件管理器、通知里都看不到外接存储。
+
+### 根因
+
+原版 `hook.sh` 里有一段**无条件生效**的 U 盘启动保护：
+
+```sh
+# Keep vold off USB disks: its voldmanaged=usb rule picks up this stick ...
+F=/new/vendor/etc/fstab.android-desktop
+grep -v 'voldmanaged=usb' $F > /tmp/fstab.android-desktop \
+  && mount --bind /tmp/fstab.android-desktop $F && log "hook: vold USB rule removed from fstab"
+```
+
+它把 Android vold 的 USB 规则（`/devices/*/usb* auto auto defaults voldmanaged=usb:auto`）
+从 `/vendor/etc/fstab.android-desktop` 里删掉了：
+
+- **U 盘启动**时这是必要的：不然 vold 的 `fsck_msdos` 会在 stage0 还挂着 FAT 的时候去“修”它
+- 但 gbOS 装在**内置 NVMe** 上时也被删了规则 → Android 的 vold 永远看不到 USB 存储
+  （stage0 日志确认：`hook: vold USB rule removed from fstab`）
+- 内核驱动没问题：`CONFIG_USB_STORAGE=y`、`CONFIG_USB_UAS=y`、VFAT/exFAT 都有
+
+### 修复
+
+把 hook.sh 的这段改成按启动盘所在总线判断（移植自新版 gbos-x86 hook.sh）：
+
+```sh
+F=/new/vendor/etc/fstab.android-desktop
+gbos_vold_usb_ok=1
+if [ -n "${STICK:-}" ]; then
+  gbos_vold_usb_ok=0
+elif [ -n "${DEV:-}" ]; then
+  case $(readlink -f "/sys/class/block/${DEV##*/}" 2>/dev/null) in
+    */usb*) gbos_vold_usb_ok=0 ;;
+  esac
+fi
+if [ "$gbos_vold_usb_ok" = 1 ]; then
+  log "hook: vold USB rule kept (boot disk is internal: external USB storage enabled)"
+else
+  grep -v 'voldmanaged=usb' $F > /tmp/fstab.android-desktop \
+    && mount --bind /tmp/fstab.android-desktop $F && log "hook: vold USB rule removed from fstab (USB boot disk protected)"
+fi
+```
+
+- **U 盘启动**（`STICK` 非空，或 `DEV` 的 sysfs 路径含 `/usb`）→ 仍然删规则（原保护不变）
+- **NVMe / 内置盘启动** → 保留规则 → vold 把外接 USB 存储挂成 public volume，文件管理器可见
+
+`STICK` / `DEV` 是 `stage0_init.sh` 里设置、`hook.sh` 被同一 shell source 时能读到的变量。
+
+### 验证
+
+- stage0 日志：`hook: vold USB rule kept (boot disk is internal: external USB storage enabled)`
+- 插 U 盘后 logcat 里 vold 有挂载动作；文件管理器能看到 U 盘
+
+### ⚠️ 文件系统
+
+内核没有开 `CONFIG_NTFS3_FS` → **NTFS 格式的盘挂载不了**，请用 **FAT32 / exFAT**。

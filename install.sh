@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化 + 相机）一键安装脚本
+#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化 + 相机 + USB 外接存储）一键安装脚本
 #
 #  用法（在 Ubuntu / 任意能访问硬盘的 Linux 里，要有 root 权限）：
 #      sudo bash install.sh
@@ -18,6 +18,7 @@
 #    6. 补上 FROM=nvme（如果没设且硬盘有 GBOS_DATA 分区）→ /data 放硬盘，不再放内存
 #    7. 相机桥接：v4l2loopback + 假 UVC 0408:4052（cam-bridge.sh、cam/*、kmod/v4l2loopback.ko）
 #       + 给 hook.sh 加 gbos_cambridge 开机服务（懒加载 feeder：相机 App 用的时候才开摄像头）
+#    8. USB 外接存储：改 hook.sh 的 vold USB 规则判断（只对 USB 启动盘删规则；NVMe 安装保留 → 外接 USB 存储可用）
 # ============================================================
 set -euo pipefail
 
@@ -172,6 +173,62 @@ service gbos_cambridge /system/bin/sh /postinstall/gbos/cam-bridge.sh\
     sed -i '/^    start gbos_aidiag$/a\    start gbos_cambridge' "$HOOK"
   fi
   say "hook.sh 已增加 gbos_cambridge 服务"
+fi
+
+# ---------- 5d. USB 外接存储：NVMe 安装时保留 vold 的 USB 规则 ----------
+# 原版 hook.sh 无条件把 /devices/*/usb* 的 voldmanaged=usb 规则从 fstab 里删掉（为了保护 USB 启动盘
+# 不被 vold 的 fsck_msdos 动）。在 NVMe/内置盘安装时这会让 Android 完全看不到外接 USB 存储。
+# 改成：只有真的从 USB 盘启动（STICK 非空，或 DEV 在 /sys 的 usb 路径下）才删规则，否则保留。
+if grep -q 'gbos_vold_usb_ok' "$HOOK"; then
+  say "hook.sh 已有 vold USB 规则判断，跳过"
+elif ! grep -q 'voldmanaged=usb' "$HOOK"; then
+  say "hook.sh 里没有 vold USB 相关代码，跳过 USB 外接存储修复"
+else
+  say "正在改 hook.sh：只有 USB 启动盘才删 vold 的 USB 规则（NVMe 安装保留 → 外接 USB 存储可用）..."
+  command -v python3 >/dev/null 2>&1 || fail "需要 python3 来改 hook.sh 的 vold 段（或者按 README 第 11 节手动改）"
+  python3 - "$HOOK" <<'PYEOF'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+if "gbos_vold_usb_ok" in s:
+    print("already patched")
+    sys.exit(0)
+old = '''# Keep vold off USB disks: its voldmanaged=usb rule picks up this stick, and its fsck_msdos
+# "repairs" the FAT while stage0 has it mounted (LOST.DIR, lost/truncated logs, cross-linked
+# clusters). The stick must only ever be mounted by stage0.
+F=/new/vendor/etc/fstab.android-desktop
+grep -v 'voldmanaged=usb' $F > /tmp/fstab.android-desktop \\
+  && mount --bind /tmp/fstab.android-desktop $F && log "hook: vold USB rule removed from fstab"
+'''
+new = '''# Keep vold away from a USB gbOS boot stick only: vold's voldmanaged=usb rule would pick it up and
+# its fsck_msdos "repairs" the FAT while stage0 has it mounted (LOST.DIR, lost/truncated logs,
+# cross-linked clusters). A USB-booted stick must only ever be mounted by stage0.
+# On an NVMe/eMMC install the boot disk is not on USB, so KEEP the rule: Android then sees
+# external USB storage (vold mounts it as a public volume).
+F=/new/vendor/etc/fstab.android-desktop
+gbos_vold_usb_ok=1
+if [ -n "${STICK:-}" ]; then
+  gbos_vold_usb_ok=0
+elif [ -n "${DEV:-}" ]; then
+  case $(readlink -f "/sys/class/block/${DEV##*/}" 2>/dev/null) in
+    */usb*) gbos_vold_usb_ok=0 ;;
+  esac
+fi
+if [ "$gbos_vold_usb_ok" = 1 ]; then
+  log "hook: vold USB rule kept (boot disk is internal: external USB storage enabled)"
+else
+  grep -v 'voldmanaged=usb' $F > /tmp/fstab.android-desktop \\
+    && mount --bind /tmp/fstab.android-desktop $F && log "hook: vold USB rule removed from fstab (USB boot disk protected)"
+fi
+'''
+if old not in s:
+    print("vold block not found")
+    sys.exit(3)
+s = s.replace(old, new, 1)
+p.write_text(s)
+print("vold block patched")
+PYEOF
+  say "hook.sh vold 段已修改（NVMe 安装保留 vold USB 规则）"
 fi
 
 # ---------- 6. 内核 ----------

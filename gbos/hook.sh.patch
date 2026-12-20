@@ -1,6 +1,22 @@
---- a/hook.sh	2026-12-18 00:24:36.000000000 +0800
-+++ b/hook.sh	2026-12-20 23:27:46.000000000 +0800
-@@ -300,6 +300,18 @@
+--- a/hook.sh	2026-12-18 00:06:34.000000000 +0800
++++ b/hook.sh	2026-12-20 23:44:00.000000000 +0800
+@@ -7,6 +7,15 @@
+   sync 2>/dev/null || true
+ fi
+ 
++# --- 让 stage0 用 NVMe 上的持久化 data（GBOS_DATA）+ metadata.img ---
++# stage0 通过变量 FROM 判断要不要挂持久化分区（FROM=nvme），否则它用 tmpfs。
++if [ -f "$G/metadata.img" ]; then
++  [ -e /dev/loop8 ] || mknod -m 600 /dev/loop8 b 7 8 2>/dev/null
++  losetup /dev/loop8 "$G/metadata.img" 2>/dev/null && log "hook: metadata.img attached on /dev/loop8"
++fi
++FROM=nvme
++log "hook: FROM=nvme (persistent /data on GBOS_DATA)"
++
+ # Library patches. patched/MANIFEST (written by tools/port_build.py) has one line per patch: kind, the path in the Android root
+ # (/new/...), the sha256 of the exact original the patch was made from, and the patched file (relative to gbos/). A patch is
+ # bound only over a file with that hash, so a new Google build never gets a stale patch: the line says "NOT patched" and shows
+@@ -291,6 +300,18 @@
      group root
      seclabel u:r:shell:s0
  
@@ -19,7 +35,7 @@
  # Sound diagnostics, 60 s after boot: ALSA cards/PCMs/codec (incl. control names) and audioserver state.
  service gbos_audiodiag /system/bin/sh -c "sleep 60; cd /proc/asound; ( head -n 3000 cards pcm devices card*/id card*/codec*; ls -l /dev/snd; grep '^N: Name' /proc/bus/input/devices; dumpsys media.audio_flinger; dumpsys media.audio_policy ) > /postinstall/gbos/logs/boot-$N/audio.txt 2>&1; sh /postinstall/gbos/audio/mixdiag.sh $N"
      user root
-@@ -336,6 +348,8 @@
+@@ -327,6 +348,8 @@
      start gbos_wmsize
      start gbos_displaydiag
      start gbos_aidiag
@@ -28,3 +44,35 @@
      start gbos_ksu
  
  # update_engine runs normally to satisfy GMS binder without crashing
+@@ -583,12 +606,26 @@
+   echo '<manifest version="9.0" type="device"/>' > /tmp/gatekeeper.xml && mount --bind /tmp/gatekeeper.xml $GK \
+     && log "hook: Trusty Gatekeeper hidden, no soft_gk (no lock-screen password)"
+ fi
+-# Keep vold off USB disks: its voldmanaged=usb rule picks up this stick, and its fsck_msdos
+-# "repairs" the FAT while stage0 has it mounted (LOST.DIR, lost/truncated logs, cross-linked
+-# clusters). The stick must only ever be mounted by stage0.
++# Keep vold away from a USB gbOS boot stick only: vold's voldmanaged=usb rule would pick it up and
++# its fsck_msdos "repairs" the FAT while stage0 has it mounted (LOST.DIR, lost/truncated logs,
++# cross-linked clusters). A USB-booted stick must only ever be mounted by stage0.
++# On an NVMe/eMMC install the boot disk is not on USB, so KEEP the rule: Android then sees
++# external USB storage (vold mounts it as a public volume).
+ F=/new/vendor/etc/fstab.android-desktop
+-grep -v 'voldmanaged=usb' $F > /tmp/fstab.android-desktop \
+-  && mount --bind /tmp/fstab.android-desktop $F && log "hook: vold USB rule removed from fstab"
++gbos_vold_usb_ok=1
++if [ -n "${STICK:-}" ]; then
++  gbos_vold_usb_ok=0
++elif [ -n "${DEV:-}" ]; then
++  case $(readlink -f "/sys/class/block/${DEV##*/}" 2>/dev/null) in
++    */usb*) gbos_vold_usb_ok=0 ;;
++  esac
++fi
++if [ "$gbos_vold_usb_ok" = 1 ]; then
++  log "hook: vold USB rule kept (boot disk is internal: external USB storage enabled)"
++else
++  grep -v 'voldmanaged=usb' $F > /tmp/fstab.android-desktop \
++    && mount --bind /tmp/fstab.android-desktop $F && log "hook: vold USB rule removed from fstab (USB boot disk protected)"
++fi
+ # Audio: the audio HAL (dras) needs a config whose <soundcard> equals the ALSA card id. Google ships only its SOF
+ # SoundWire card; gbos/audio/gbos-hda-pch is the legacy-HDA one (card id PCH, true for nearly every Intel PCH HDA
+ # laptop). For any other main card (SOF: sof-hda-dsp, sof-rt5682, ...) a copy is generated with that card's id and
