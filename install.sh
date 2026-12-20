@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化 + 相机 + USB 外接存储 + 触摸板）一键安装脚本
+#  HUAWEI MateBook 14s (HKF-WXX) — gbOS86 修复合集（声音 + 存储持久化 + 相机 + USB 外接存储 + 触摸板 + 网络验证）一键安装脚本
 #
 #  用法（在 Ubuntu / 任意能访问硬盘的 Linux 里，要有 root 权限）：
 #      sudo bash install.sh
@@ -20,6 +20,7 @@
 #       + 给 hook.sh 加 gbos_cambridge 开机服务（懒加载 feeder：相机 App 用的时候才开摄像头）
 #    8. USB 外接存储：改 hook.sh 的 vold USB 规则判断（只对 USB 启动盘删规则；NVMe 安装保留 → 外接 USB 存储可用）
 #    9. 触摸板：给 hook.sh 的触摸板 IDC 加 Tap_Move_Distance=1.3 / Tap_Timeout=0.18 / Tap_Drag_Enable=1（对齐 Ubuntu libinput）
+#   10. Captive portal：装 captive-portal.sh + 加 gbos_captiveportal 服务，网络验证地址换成国内 MIUI generate_204（去掉感叹号）
 # ============================================================
 set -euo pipefail
 
@@ -263,6 +264,39 @@ PYEOF
   say "hook.sh 触摸板 IDC 已更新"
 else
   say "hook.sh 里没找到触摸板 IDC 的 Change_Timeout 锚点，跳过触摸板调参"
+fi
+
+# ---------- 5f. Captive portal（网络验证）地址改成国内 ----------------
+# 默认的 connectivitycheck.gstatic.com 在国内被墙 → 网络验证失败 → 状态栏/网络图标出现感叹号（"!"）。
+# 装 captive-portal.sh，并给 hook.sh 加 gbos_captiveportal 开机服务：boot_completed 后用 settings 把
+# captive_portal_http_url / https_url / fallback_url 设成小米 MIUI 的 generate_204。
+cp -f "$SCRIPT_DIR/gbos/captive-portal.sh" "$GBOSSYS/gbos/captive-portal.sh"
+chmod 755 "$GBOSSYS/gbos/captive-portal.sh" 2>/dev/null || true
+say "已安装 captive-portal.sh"
+
+if grep -q 'gbos_captiveportal' "$HOOK"; then
+  say "hook.sh 已有 gbos_captiveportal 服务，跳过"
+else
+  say "正在给 hook.sh 添加 gbos_captiveportal 服务..."
+  if ! grep -q '^# Sound diagnostics' "$HOOK"; then
+    fail "hook.sh 里没找到 '# Sound diagnostics' 锚点，无法自动打补丁（captive portal）。"
+  fi
+  sed -i '/^# Sound diagnostics/i\
+# Captive portal URLs -> domestic MIUI generate_204, so network validation does not fail behind the GFW ("!" icon).\
+service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh\
+    user root\
+    group root\
+    seclabel u:r:shell:s0\
+    oneshot\
+' "$HOOK"
+  if grep -q '^    start gbos_cambridge$' "$HOOK"; then
+    sed -i '/^    start gbos_cambridge$/a\    start gbos_captiveportal' "$HOOK"
+  elif grep -q '^    start gbos_hdafix$' "$HOOK"; then
+    sed -i '/^    start gbos_hdafix$/a\    start gbos_captiveportal' "$HOOK"
+  else
+    sed -i '/^    start gbos_aidiag$/a\    start gbos_captiveportal' "$HOOK"
+  fi
+  say "hook.sh 已增加 gbos_captiveportal 服务"
 fi
 
 # ---------- 6. 内核 ----------

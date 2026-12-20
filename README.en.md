@@ -3,20 +3,23 @@
 Fix patch for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x14f11f87`)
 running **gbOS86** (Googlebook OS, Android 17 x86_64, kernel `6.18.21-gbos-whl`):
 
-### Sound
+### 1. Sound
 Restore speaker output (kernel + codec verb script, sections 1-8)
 
-### Persistent storage
+### 2. Persistent storage
 Move `/data` from RAM (tmpfs) to an on-disk `GBOS_DATA` partition, so data survives reboots (section 9)
 
-### Camera
+### 3. Camera
 Make the built-in USB camera work in camera apps (v4l2loopback fake-UVC bridge, section 10)
 
-### USB storage
+### 4. USB storage
 Make external USB drives visible to Android (keep vold's USB rule on NVMe installs, section 11)
 
-### Touchpad
+### 5. Touchpad
 Fix tap-to-click thresholds (match Ubuntu libinput: 1.3 mm / 0.18 s, enable tap-and-drag) so a slide is not a click (section 12)
+
+### 6. Captive portal (network validation)
+Change the network validation URL from Google's default (`connectivitycheck.gstatic.com`, blocked in China) to a reachable domestic one (Xiaomi MIUI `generate_204`) so the "!" mark on the network icon disappears (section 13)
 
 After installation: everything happens automatically at boot — no manual scripts needed.
 
@@ -537,3 +540,55 @@ Stricter: 0.8 / 0.12. To disable tap-to-click entirely add `gestureProp.Tap_Enab
 
 After boot `/data/system/devices/idc/Vendor_27c6_Product_01e0.idc` contains those three lines;
 gliding no longer clicks, a quick tap still clicks.
+
+## 13. Captive portal (network validation) — remove the "!" mark on the network icon
+
+### Symptom
+
+After connecting to the network gbOS86 says "Connected, but no internet" and the network icon / status bar shows an exclamation mark (`!`).
+
+### Root cause
+
+Android's captive portal / network validation probes Google by default:
+
+```
+http://connectivitycheck.gstatic.com/generate_204
+https://www.google.com/generate_204
+```
+
+In China these are unreachable -> the probe fails -> ConnectivityService/NetworkMonitor marks the
+network as "no internet access" -> the `!` mark.
+
+### Fix
+
+Use `settings` to point captive portal probing to a reachable domestic endpoint (Xiaomi MIUI):
+
+```
+captive_portal_http_url   = http://connect.rom.miui.com/generate_204
+captive_portal_https_url  = https://connect.rom.miui.com/generate_204
+captive_portal_fallback_url = http://connect.rom.miui.com/generate_204
+captive_portal_other_fallback_urls = http://connect.rom.miui.com/generate_204
+```
+
+New script `gbos/captive-portal.sh` (boot service `gbos_captiveportal`, runs as root after boot_completed,
+`oneshot`); it runs `settings put global ...` and writes the read-back values to `captive-portal.txt`
+in the boot log directory. The gbos.rc service added to `hook.sh`:
+
+```
+service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+```
+
+and `start gbos_captiveportal` in the `on property:sys.boot_completed=1` block.
+
+To use another domestic endpoint (e.g. Huawei `http://connectivitycheck.platform.hicloud.com/generate_204`)
+edit the two URLs in `captive-portal.sh`.
+
+### Verify
+
+- `captive-portal.txt` in the boot log dir shows `connect.rom.miui.com/generate_204`
+- `settings get global captive_portal_http_url` returns that URL
+- the `!` mark is gone after connecting

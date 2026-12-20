@@ -1,5 +1,5 @@
 --- a/hook.sh	2026-12-18 00:06:34.000000000 +0800
-+++ b/hook.sh	2026-12-21 00:27:30.000000000 +0800
++++ b/hook.sh	2026-12-21 00:40:22.000000000 +0800
 @@ -7,6 +7,15 @@
    sync 2>/dev/null || true
  fi
@@ -36,7 +36,7 @@
          && IDCRC="$IDCRC
      copy /postinstall/gbos/logs/boot-$N/$IDCN /data/system/devices/idc/$IDCN
      chown system system /data/system/devices/idc/$IDCN
-@@ -291,6 +304,18 @@
+@@ -291,6 +304,25 @@
      group root
      seclabel u:r:shell:s0
  
@@ -52,19 +52,27 @@
 +    group root audio camera usb
 +    seclabel u:r:shell:s0
 +
++# Captive portal URLs -> domestic MIUI generate_204, so network validation does not fail behind the GFW ("!" icon).
++service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh
++    user root
++    group root
++    seclabel u:r:shell:s0
++    oneshot
++
  # Sound diagnostics, 60 s after boot: ALSA cards/PCMs/codec (incl. control names) and audioserver state.
  service gbos_audiodiag /system/bin/sh -c "sleep 60; cd /proc/asound; ( head -n 3000 cards pcm devices card*/id card*/codec*; ls -l /dev/snd; grep '^N: Name' /proc/bus/input/devices; dumpsys media.audio_flinger; dumpsys media.audio_policy ) > /postinstall/gbos/logs/boot-$N/audio.txt 2>&1; sh /postinstall/gbos/audio/mixdiag.sh $N"
      user root
-@@ -327,6 +352,8 @@
+@@ -327,6 +359,9 @@
      start gbos_wmsize
      start gbos_displaydiag
      start gbos_aidiag
 +    start gbos_hdafix
 +    start gbos_cambridge
++    start gbos_captiveportal
      start gbos_ksu
  
  # update_engine runs normally to satisfy GMS binder without crashing
-@@ -583,12 +610,26 @@
+@@ -583,12 +618,26 @@
    echo '<manifest version="9.0" type="device"/>' > /tmp/gatekeeper.xml && mount --bind /tmp/gatekeeper.xml $GK \
      && log "hook: Trusty Gatekeeper hidden, no soft_gk (no lock-screen password)"
  fi

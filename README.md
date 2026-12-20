@@ -3,20 +3,23 @@
 给 HUAWEI MateBook 14s（HKF-WXX / M1010，Conexant HDA codec `0x14f11f87`）在 **gbOS86**
 （Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）的修复补丁：
 
-### 声音
+### 1. 声音
 恢复扬声器输出（内核 + codec verb 脚本，见第 1–8 节）
 
-### 存储持久化
+### 2. 存储持久化
 `/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据（见第 9 节）
 
-### 相机
+### 3. 相机
 让内置 USB 摄像头在相机 App 里能出画面（v4l2loopback 假 UVC 桥接，见第 10 节）
 
-### USB 外接存储
+### 4. USB 外接存储
 让 Android 能看到 U 盘/移动硬盘（NVMe 安装时保留 vold 的 USB 规则，见第 11 节）
 
-### 触摸板
+### 5. 触摸板
 修正 tap-to-click 阈值（对齐 Ubuntu libinput：1.3 mm / 0.18 s，并开启 tap-and-drag），滑动不再误触点击（见第 12 节）
+
+### 6. Captive portal（网络验证）
+网络验证地址从 Google 默认（`connectivitycheck.gstatic.com`，国内被墙）改成国内可访问的（小米 MIUI `generate_204`），去掉网络图标/状态栏的感叹号（见第 13 节）
 
 修复后：开机自动生效，无需手动运行任何脚本。
 
@@ -517,3 +520,53 @@ gestureProp.Tap_Drag_Enable = 1
 ### 验证
 
 开机后 `/data/system/devices/idc/Vendor_27c6_Product_01e0.idc` 里有上面三行；滑动不再误触，轻点仍能点击。
+
+## 13. Captive portal（网络验证）——去掉网络图标上的感叹号
+
+### 现象
+
+gbOS86 联网后系统提示“已连接，但无法访问互联网”，网络图标/状态栏出现感叹号（`!`）。
+
+### 根因
+
+Android 的 captive portal / 网络验证默认请求 Google 的探测地址：
+
+```
+http://connectivitycheck.gstatic.com/generate_204
+https://www.google.com/generate_204
+```
+
+在国内这些地址访问不了 → 探测失败 → ConnectivityService/NetworkMonitor 认为网络“无互联网访问” → 打上 `!` 标记。
+
+### 修复
+
+用 `settings` 把 captive portal 的地址改成国内可访问的小米 MIUI 探测地址：
+
+```
+captive_portal_http_url   = http://connect.rom.miui.com/generate_204
+captive_portal_https_url  = https://connect.rom.miui.com/generate_204
+captive_portal_fallback_url = http://connect.rom.miui.com/generate_204
+captive_portal_other_fallback_urls = http://connect.rom.miui.com/generate_204
+```
+
+新增脚本 `gbos/captive-portal.sh`（开机 `gbos_captiveportal` 服务，boot_completed 后以 root 运行，`oneshot`），
+它会 `settings put global ...` 并在日志目录写 `captive-portal.txt` 记录读回值。
+`hook.sh` 里加的 gbos.rc 服务：
+
+```
+service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+```
+
+并在 `on property:sys.boot_completed=1` 里 `start gbos_captiveportal`。
+
+想换别的国内探测地址（如华为 `http://connectivitycheck.platform.hicloud.com/generate_204`）改 `captive-portal.sh` 里那两行即可。
+
+### 验证
+
+- 看 boot 日志目录的 `captive-portal.txt`，`http_url` 等应为 `connect.rom.miui.com/generate_204`
+- `settings get global captive_portal_http_url` 返回上面的值
+- 联网后图标不再有感叹号
