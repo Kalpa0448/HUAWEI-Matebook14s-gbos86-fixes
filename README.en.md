@@ -657,7 +657,7 @@ containers should start.
   Added `gbos/touchpad-idc.sh` + the `gbos_touchpad_idc` service (root shell writes `/data/system/devices/idc` at post-fs-data)
 - `install.sh`: new step 5g (touchpad IDC writer)
 
-### 2026-12-21 (1st update, bundled commit)
+### 2026-12-21 (1st update)
 - Touchpad: tap-to-click thresholds aligned with Ubuntu libinput (`Tap_Move_Distance=1.3`, `Tap_Timeout=0.18`, `Tap_Drag_Enable=1`)
 - Captive portal: validation URLs switched to Xiaomi MIUI `generate_204`; `install.sh` asks Y/n and supports `--no-captive-portal` / `--captive-portal`
 - Kernel: droidspaces options enabled (SYSVIPC, POSIX_MQUEUE, PID_NS, IPC_NS, DEVTMPFS, CGROUP_DEVICE, USER_NS, MACVLAN,
