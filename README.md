@@ -4,22 +4,25 @@
 （Googlebook OS，Android 17 x86_64，内核 `6.18.21-gbos-whl`）的修复补丁：
 
 ### 1. 声音
-恢复扬声器输出（内核 + codec verb 脚本，见第 1–8 节）
+恢复扬声器输出（内核 + codec verb 脚本，见第 1–7 节）
 
 ### 2. 存储持久化
-`/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据（见第 9 节）
+`/data` 从内存（tmpfs）改到硬盘的 `GBOS_DATA` 分区，重启不丢数据（见第 8 节）
 
 ### 3. 相机
-让内置 USB 摄像头在相机 App 里能出画面（v4l2loopback 假 UVC 桥接，见第 10 节）
+让内置 USB 摄像头在相机 App 里能出画面（v4l2loopback 假 UVC 桥接，见第 9 节）
 
 ### 4. USB 外接存储
-让 Android 能看到 U 盘/移动硬盘（NVMe 安装时保留 vold 的 USB 规则，见第 11 节）
+让 Android 能看到 U 盘/移动硬盘（NVMe 安装时保留 vold 的 USB 规则，见第 10 节）
 
 ### 5. 触摸板
-修正 tap-to-click 阈值（对齐 Ubuntu libinput：1.3 mm / 0.18 s，并开启 tap-and-drag），滑动不再误触点击（见第 12 节）
+修正 tap-to-click 阈值（对齐 Ubuntu libinput：1.3 mm / 0.18 s，并开启 tap-and-drag），滑动不再误触点击（见第 11 节）
 
 ### 6. Captive portal（网络验证）
-网络验证地址从 Google 默认（`connectivitycheck.gstatic.com`，国内被墙）改成国内可访问的（小米 MIUI `generate_204`），去掉网络图标/状态栏的感叹号（见第 13 节）
+网络验证地址从 Google 默认（`connectivitycheck.gstatic.com`，国内被墙）改成国内可访问的（小米 MIUI `generate_204`），去掉网络图标/状态栏的感叹号（见第 12 节）
+
+### 7. droidspaces 内核支持
+内核打开 droidspaces 所需的命名空间 / IPC / devtmpfs / 网络隔离选项，可直接用 droidspaces 跑容器（见第 13 节）
 
 修复后：开机自动生效，无需手动运行任何脚本。
 
@@ -41,13 +44,13 @@ sudo bash install.sh
 脚本会自动：
 1. 找到 GBOSSYS 分区和 EFI 分区
 2. 备份原来的 `hook.sh` 和 `BOOTX64.EFI` 到 `~/gbos-audio-backup-<日期>/`
-3. 安装 `gbos/audio-fix.sh` + `hda-verb-static`
-4. 给 `hook.sh` 加上开机服务 `gbos_hdafix`
-5. 换上带 `snd_intel_dspcfg.dsp_driver=1` 的内核（`kernel/BOOTX64.EFI`）
-6. 如果 `hook.sh` 里没有 `FROM=nvme` 且存在 `GBOS_DATA` 分区，补上 `/data` 持久化（见第 9 节）
-7. 相机桥接：装 `gbos/cam-bridge.sh`、`gbos/cam/*`、`gbos/kmod/v4l2loopback.ko`，给 `hook.sh` 加 `gbos_cambridge` 开机服务（见第 10 节）
-8. USB 外接存储：改 `hook.sh` 里的 vold USB 规则判断，只对 USB 启动盘删规则（NVMe 安装保留 → 外接 USB 存储可用，见第 11 节）
-
+3. 安装 `gbos/audio-fix.sh` + `hda-verb-static`，给 `hook.sh` 加上开机服务 `gbos_hdafix`
+4. 补上 `FROM=nvme`（`/data` 持久化到硬盘，见第 8 节）
+5. 相机桥接：装 `gbos/cam-bridge.sh`、`gbos/cam/*`、`gbos/kmod/v4l2loopback.ko`，给 `hook.sh` 加 `gbos_cambridge` 服务（见第 9 节）
+6. USB 外接存储：改 `hook.sh` 里的 vold USB 规则判断，只对 USB 启动盘删规则（NVMe 安装保留 → 外接 USB 存储可用，见第 10 节）
+7. 触摸板：给 `hook.sh` 的触摸板 IDC 加 tap 调参（对齐 Ubuntu libinput），并装 `gbos/touchpad-idc.sh` + `gbos_touchpad_idc` 服务（见第 11 节）
+8. Captive portal：装 `gbos/captive-portal.sh` + `gbos_captiveportal` 服务（会询问 Y/n，国外用户可选 n 或加 `--no-captive-portal`，见第 12 节）
+9. 换上内核 `kernel/BOOTX64.EFI`（含 `snd_intel_dspcfg.dsp_driver=1`、HDA HWDEP、droidspaces 选项）
 
 > ⚠️ **gbOS86 系统更新（Update）之后**：更新会覆盖 `hook.sh` 和 `BOOTX64.EFI`，
 > 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复、`/data` 持久化（`FROM=nvme`）、相机桥接和 USB 外接存储。
@@ -234,24 +237,7 @@ sync
 7. `snd_intel_dspcfg.dsp_driver=1` 需要写进 **内核 CONFIG_CMDLINE**（gbOS 的 cmdline 是编进内核的，
    不是 GRUB 传的）。
 
-## 8. 目录
-
-```
-README.md
-README.en.md               # English documentation
-ABOUT.md                   # 大白话说明（给非技术用户）
-install.sh                 # 一键安装脚本
-docs/diagnosis.md          # 排查日志、关键数据
-kernel/BOOTX64.EFI         # 已编好的内核（含 HWDEP + dsp_driver=1）
-kernel/build_kernel_min.sh # 最小改动内核构建脚本
-kernel/shipped_cmdline.txt # 原版 cmdline + dsp_driver=1
-gbos/audio-fix.sh          # codec verb 修复脚本（常驻）
-gbos/hook.sh.patch         # hook.sh → gbos.rc 增加 gbos_hdafix 服务
-gbos/hda-verb-static       # x86_64 静态 hda-verb
-diagnostics/hda-test*.sh   # 排查用测试脚本（hda-volume-test / hda-test2/3/4）
-```
-
-## 9. 存储持久化：`/data` 放硬盘（`FROM=nvme`）
+## 8. 存储持久化：`/data` 放硬盘（`FROM=nvme`）
 
 ### 现象
 
@@ -324,7 +310,7 @@ grep -E "data:|metadata:|FROM=nvme" /postinstall/gbos/logs/boot-N/stage0-dmesg.t
 
 或直接看 `/data` 会不会重启后保留文件。
 
-## 10. 相机（内置 USB UVC 摄像头）
+## 9. 相机（内置 USB UVC 摄像头）
 
 ### 现象
 
@@ -422,7 +408,7 @@ Ubuntu 里相机完全正常（内核 `uvcvideo` 认到 `/dev/video0..3`）。
 - logcat 里 `camera_hal_usb` 有 `adding UVCDevice { id: 0, vendor_id: "0408", product_id: "4052", ... facing: "front" ... }`
 - `/data/local/tmp/v4l2copy.log`：`src streaming on` / `src stopped (idle)`
 
-## 11. USB 外接存储（U 盘 / 移动硬盘）
+## 10. USB 外接存储（U 盘 / 移动硬盘）
 
 ### 现象
 
@@ -483,7 +469,7 @@ fi
 
 内核没有开 `CONFIG_NTFS3_FS` → **NTFS 格式的盘挂载不了**，请用 **FAT32 / exFAT**。
 
-## 12. 触摸板（tap-to-click 阈值）
+## 11. 触摸板（tap-to-click 阈值）
 
 ### 现象
 
@@ -536,7 +522,7 @@ InputReader 日志里 `No input device configuration file found for device 'GXTP
 
 开机后 `/data/system/devices/idc/Vendor_27c6_Product_01e0.idc` 里有上面三行；滑动不再误触，轻点仍能点击。
 
-## 13. Captive portal（网络验证）——去掉网络图标上的感叹号
+## 12. Captive portal（网络验证）——去掉网络图标上的感叹号
 
 ### 现象
 
@@ -598,3 +584,47 @@ service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh
 ```bash
 sudo bash install.sh --no-captive-portal   # 国外用户
 ```
+
+## 13. droidspaces 内核支持
+
+[droidspaces](https://github.com/ravindu644/Droidspaces-OSS) 要求内核带一些 Android 默认内核没开的选项（命名空间 / IPC / devtmpfs / 网络隔离等）。原版 gbOS 内核缺了不少，`kernel/BOOTX64.EFI` 已经全部打开：
+
+**必需**（`build_kernel_ds.sh` 里 `-e` 打开）：
+
+```
+CONFIG_SYSVIPC  CONFIG_POSIX_MQUEUE  CONFIG_PID_NS  CONFIG_IPC_NS  CONFIG_DEVTMPFS  CONFIG_CGROUP_DEVICE
+```
+
+**可选**（也开了）：
+
+```
+CONFIG_USER_NS  CONFIG_MACVLAN  CONFIG_IP6_NF_NAT  CONFIG_IP6_NF_TARGET_MASQUERADE
+CONFIG_BRIDGE_NETFILTER  CONFIG_NF_TABLES  CONFIG_NETFILTER_XT_MATCH_ADDRTYPE
+```
+
+（`CONFIG_NAMESPACES` / `UTS_NS` / `NET_NS` / `SECCOMP` / `SECCOMP_FILTER` / `CGROUPS` / `MEMCG` / `CFS_BANDWIDTH` / `CGROUP_PIDS` / `CPUSETS` / `OVERLAY_FS` / `TMPFS_POSIX_ACL` / `TMPFS_XATTR` / `VETH` / `BRIDGE` / `NF_CONNTRACK` / `IP_NF_IPTABLES` / `NF_NAT` / `IP_NF_TARGET_MASQUERADE` 等原版配置里已有。）
+
+构建脚本：`kernel/build_kernel_ds.sh`（在 `build_kernel_min.sh` 的基础上多开上面这些 `-e` 选项，其余相同）。
+
+### 验证
+
+重启进 gbOS 后跑 `droidspaces check`（或打开 Droidspaces App），必需项应全绿，可以起容器。
+
+## 更新日志
+
+### 2026-12-21
+- **触摸板（关键修复）**：gbos.rc 里原来用 init 的 `copy` 从 vfat 复制触摸板 IDC，被 init 以 `Skipping insecure file` 拒绝 → IDC 从未生效（手势参数一直是默认值）。新增 `gbos/touchpad-idc.sh` + `gbos_touchpad_idc` 服务（post-fs-data 时 root shell 直接写 `/data/system/devices/idc`）
+- 触摸板：tap-to-click 阈值对齐 Ubuntu libinput（`Tap_Move_Distance=1.3`、`Tap_Timeout=0.18`、`Tap_Drag_Enable=1`）
+- Captive portal：网络验证地址改成国内小米 MIUI `generate_204`，去掉网络图标感叹号；`install.sh` 加交互询问和 `--no-captive-portal` / `--captive-portal`
+- 内核：打开 droidspaces 所需选项（SYSVIPC、POSIX_MQUEUE、PID_NS、IPC_NS、DEVTMPFS、CGROUP_DEVICE、USER_NS、MACVLAN、IP6_NF_NAT、IP6_NF_TARGET_MASQUERADE、BRIDGE_NETFILTER、NF_TABLES、NETFILTER_XT_MATCH_ADDRTYPE），`kernel/BOOTX64.EFI` 更新，新增 `kernel/build_kernel_ds.sh`
+- USB 外接存储：NVMe 安装时保留 vold 的 USB 规则（原来无条件删除导致 Android 看不到 U 盘），`install.sh` 步骤 5d
+- `install.sh`：新增步骤 5e（触摸板）、5f（captive portal）、5g（触摸板 IDC 写盘）；README 副标题加序号
+
+### 2026-12-20
+- 相机：v4l2loopback + 假 UVC 0408:4052 桥接，懒加载 `v4l2copy`（不用时相机指示灯灭），去掉 VcEffects/AutoFraming 的 `effect_config_usb.json`；`install.sh` 步骤 5c
+- 英文文档 `README.en.md` 增补（第 9–11 节）
+
+### 2026-12-19
+- 声音：最小改动重编内核（`CONFIG_SND_HDA_HWDEP=y`、`CONFIG_SND_HDA_RECONFIG=y`，cmdline 末尾 `snd_intel_dspcfg.dsp_driver=1`），`gbos/audio-fix.sh`（GPIO/EAPD/connect sel + amp 持续写回）
+- 存储持久化：`hook.sh` 加 `FROM=nvme`，`/data` 放硬盘 `GBOS_DATA` 分区
+- 新增一键安装 `install.sh`、`ABOUT.md`、预编译 `kernel/BOOTX64.EFI`

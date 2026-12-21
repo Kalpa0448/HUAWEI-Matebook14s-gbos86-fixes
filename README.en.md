@@ -4,22 +4,25 @@ Fix patch for a **HUAWEI MateBook 14s** (HKF-WXX / M1010, Conexant HDA codec `0x
 running **gbOS86** (Googlebook OS, Android 17 x86_64, kernel `6.18.21-gbos-whl`):
 
 ### 1. Sound
-Restore speaker output (kernel + codec verb script, sections 1-8)
+Restore speaker output (kernel + codec verb script, sections 1-7)
 
 ### 2. Persistent storage
-Move `/data` from RAM (tmpfs) to an on-disk `GBOS_DATA` partition, so data survives reboots (section 9)
+Move `/data` from RAM (tmpfs) to an on-disk `GBOS_DATA` partition, so data survives reboots (section 8)
 
 ### 3. Camera
-Make the built-in USB camera work in camera apps (v4l2loopback fake-UVC bridge, section 10)
+Make the built-in USB camera work in camera apps (v4l2loopback fake-UVC bridge, section 9)
 
 ### 4. USB storage
-Make external USB drives visible to Android (keep vold's USB rule on NVMe installs, section 11)
+Make external USB drives visible to Android (keep vold's USB rule on NVMe installs, section 10)
 
 ### 5. Touchpad
-Fix tap-to-click thresholds (match Ubuntu libinput: 1.3 mm / 0.18 s, enable tap-and-drag) so a slide is not a click (section 12)
+Fix tap-to-click thresholds (match Ubuntu libinput: 1.3 mm / 0.18 s, enable tap-and-drag) so a slide is not a click (section 11)
 
 ### 6. Captive portal (network validation)
-Change the network validation URL from Google's default (`connectivitycheck.gstatic.com`, blocked in China) to a reachable domestic one (Xiaomi MIUI `generate_204`) so the "!" mark on the network icon disappears (section 13)
+Change the network validation URL from Google's default (`connectivitycheck.gstatic.com`, blocked in China) to a reachable domestic one (Xiaomi MIUI `generate_204`) so the "!" mark on the network icon disappears (section 12)
+
+### 7. droidspaces kernel support
+Kernel options required by droidspaces (namespaces / IPC / devtmpfs / network isolation) are enabled — run droidspaces containers directly (section 13)
 
 After installation: everything happens automatically at boot — no manual scripts needed.
 
@@ -39,15 +42,13 @@ sudo bash install.sh
 What the script does automatically:
 1. Locates the GBOSSYS partition and the EFI partition
 2. Backs up your current `hook.sh` and `BOOTX64.EFI` to `~/gbos-audio-backup-<date>/`
-3. Installs `gbos/audio-fix.sh` + `hda-verb-static`
-4. Adds the boot service `gbos_hdafix` to `hook.sh`
-5. Replaces the kernel with one carrying `snd_intel_dspcfg.dsp_driver=1` (`kernel/BOOTX64.EFI`)
-6. Adds `FROM=nvme` to `hook.sh` if missing and a `GBOS_DATA` partition exists (see section 9)
-7. Camera bridge: installs `gbos/cam-bridge.sh`, `gbos/cam/*`, `gbos/kmod/v4l2loopback.ko` and adds the
-   `gbos_cambridge` boot service to `hook.sh` (see section 10)
-8. USB storage: patches `hook.sh` so vold's USB rule is only removed for a USB boot stick
-   (kept on NVMe installs -> external USB storage works, see section 11)
-
+3. Installs `gbos/audio-fix.sh` + `hda-verb-static`, adds the `gbos_hdafix` boot service
+4. Adds `FROM=nvme` so `/data` lives on the disk (section 8)
+5. Camera bridge: `gbos/cam-bridge.sh`, `gbos/cam/*`, `gbos/kmod/v4l2loopback.ko`, `gbos_cambridge` service (section 9)
+6. USB storage: patches `hook.sh` so vold's USB rule is only removed for a USB boot stick (kept on NVMe installs, section 10)
+7. Touchpad: tap-to-click tuning in the IDC (Ubuntu libinput values) + `gbos/touchpad-idc.sh` and `gbos_touchpad_idc` service (section 11)
+8. Captive portal: `gbos/captive-portal.sh` + `gbos_captiveportal` service (asks Y/n; outside China choose n or pass `--no-captive-portal`, section 12)
+9. Replaces the kernel with `kernel/BOOTX64.EFI` (`snd_intel_dspcfg.dsp_driver=1`, HDA HWDEP, droidspaces options)
 
 > ⚠️ **After a gbOS86 system update**: an update overwrites `hook.sh` and `BOOTX64.EFI`.
 > Simply run `sudo bash install.sh` again — it restores the sound fix,
@@ -248,24 +249,7 @@ Before patching `hook.sh`, compare the context (around lines ~300 and ~342) to m
 7. `snd_intel_dspcfg.dsp_driver=1` must go into the **kernel CONFIG_CMDLINE** (gbOS's cmdline is
    compiled into the kernel, not passed by GRUB).
 
-## 8. Directory layout
-
-```
-README.md
-README.en.md               # this file
-ABOUT.md                   # plain-language explanation (Chinese, for non-technical users)
-install.sh                 # one-click installer
-docs/diagnosis.md          # debugging notes and key data
-kernel/BOOTX64.EFI         # prebuilt kernel (HWDEP + dsp_driver=1)
-kernel/build_kernel_min.sh # minimal-change kernel build script
-kernel/shipped_cmdline.txt # stock cmdline + dsp_driver=1
-gbos/audio-fix.sh          # codec verb fix script (keep-alive)
-gbos/hook.sh.patch         # adds the gbos_hdafix service to gbos.rc
-gbos/hda-verb-static       # statically linked x86_64 hda-verb
-diagnostics/hda-test*.sh   # diagnostic scripts (hda-volume-test / hda-test2/3/4)
-```
-
-## 9. Persistent storage: put `/data` on the disk (`FROM=nvme`)
+## 8. Persistent storage: put `/data` on the disk (`FROM=nvme`)
 
 ### Symptom
 
@@ -339,7 +323,7 @@ grep -E "data:|metadata:|FROM=nvme" /postinstall/gbos/logs/boot-N/stage0-dmesg.t
 
 Or simply create a file in `/data` and see whether it's still there after a reboot.
 
-## 10. Camera (built-in USB UVC camera)
+## 9. Camera (built-in USB UVC camera)
 
 ### Symptom
 
@@ -439,7 +423,7 @@ have different mount namespaces). The mounts must be done by a service running i
 - logcat `camera_hal_usb`: `adding UVCDevice { id: 0, vendor_id: "0408", product_id: "4052", ... facing: "front" ... }`
 - `/data/local/tmp/v4l2copy.log`: `src streaming on` / `src stopped (idle)`
 
-## 11. USB storage (USB flash drives / external disks)
+## 10. USB storage (USB flash drives / external disks)
 
 ### Symptom
 
@@ -501,7 +485,7 @@ fi
 
 The kernel does not have `CONFIG_NTFS3_FS` -> **NTFS drives will not mount**. Use **FAT32 / exFAT**.
 
-## 12. Touchpad (tap-to-click thresholds)
+## 11. Touchpad (tap-to-click thresholds)
 
 ### Symptom
 
@@ -557,7 +541,7 @@ Now `gbos/touchpad-idc.sh` + the `gbos_touchpad_idc` service (root shell `cat` a
 After boot `/data/system/devices/idc/Vendor_27c6_Product_01e0.idc` contains those three lines;
 gliding no longer clicks, a quick tap still clicks.
 
-## 13. Captive portal (network validation) — remove the "!" mark on the network icon
+## 12. Captive portal (network validation) — remove the "!" mark on the network icon
 
 ### Symptom
 
@@ -622,3 +606,57 @@ Outside China you do not need it.
 ```bash
 sudo bash install.sh --no-captive-portal   # outside China
 ```
+
+## 13. droidspaces kernel support
+
+[droidspaces](https://github.com/ravindu644/Droidspaces-OSS) needs kernel options most Android kernels
+leave out (namespaces / IPC / devtmpfs / network isolation). The stock gbOS kernel lacks many of them;
+`kernel/BOOTX64.EFI` already enables them all.
+
+**Required** (enabled in `build_kernel_ds.sh` via `-e`):
+
+```
+CONFIG_SYSVIPC  CONFIG_POSIX_MQUEUE  CONFIG_PID_NS  CONFIG_IPC_NS  CONFIG_DEVTMPFS  CONFIG_CGROUP_DEVICE
+```
+
+**Optional** (also enabled):
+
+```
+CONFIG_USER_NS  CONFIG_MACVLAN  CONFIG_IP6_NF_NAT  CONFIG_IP6_NF_TARGET_MASQUERADE
+CONFIG_BRIDGE_NETFILTER  CONFIG_NF_TABLES  CONFIG_NETFILTER_XT_MATCH_ADDRTYPE
+```
+
+(`CONFIG_NAMESPACES` / `UTS_NS` / `NET_NS` / `SECCOMP` / `SECCOMP_FILTER` / `CGROUPS` / `MEMCG` / `CFS_BANDWIDTH` /
+`CGROUP_PIDS` / `CPUSETS` / `OVERLAY_FS` / `TMPFS_POSIX_ACL` / `TMPFS_XATTR` / `VETH` / `BRIDGE` / `NF_CONNTRACK` /
+`IP_NF_IPTABLES` / `NF_NAT` / `IP_NF_TARGET_MASQUERADE` etc. were already in the stock config.)
+
+Build script: `kernel/build_kernel_ds.sh` (same as `build_kernel_min.sh` plus those `-e` options).
+
+### Verify
+
+After reboot run `droidspaces check` (or open the Droidspaces app) — required items should be green and
+containers should start.
+
+## Changelog
+
+### 2026-12-21
+- **Touchpad (key fix)**: the gbos.rc used init's `copy` to copy the touchpad IDC from vfat, which init
+  refused (`Skipping insecure file`) -> the IDC was never applied (gesture settings stayed at defaults).
+  Added `gbos/touchpad-idc.sh` + the `gbos_touchpad_idc` service (root shell writes `/data/system/devices/idc` at post-fs-data)
+- Touchpad: tap-to-click thresholds aligned with Ubuntu libinput (`Tap_Move_Distance=1.3`, `Tap_Timeout=0.18`, `Tap_Drag_Enable=1`)
+- Captive portal: validation URLs switched to Xiaomi MIUI `generate_204`; `install.sh` asks Y/n and supports `--no-captive-portal` / `--captive-portal`
+- Kernel: droidspaces options enabled (SYSVIPC, POSIX_MQUEUE, PID_NS, IPC_NS, DEVTMPFS, CGROUP_DEVICE, USER_NS, MACVLAN,
+  IP6_NF_NAT, IP6_NF_TARGET_MASQUERADE, BRIDGE_NETFILTER, NF_TABLES, NETFILTER_XT_MATCH_ADDRTYPE); `kernel/BOOTX64.EFI`
+  updated; added `kernel/build_kernel_ds.sh`
+- USB storage: vold's USB rule kept on NVMe installs (unconditionally removed before -> Android saw no USB drives), `install.sh` step 5d
+- `install.sh`: new steps 5e (touchpad), 5f (captive portal), 5g (touchpad IDC writer); numbered fix subheadings in README
+
+### 2026-12-20
+- Camera: v4l2loopback + fake UVC 0408:4052 bridge, lazy `v4l2copy` (camera LED off when idle), VcEffects/AutoFraming
+  removed from `effect_config_usb.json`; `install.sh` step 5c
+- English documentation `README.en.md` extended (sections 9-11)
+
+### 2026-12-19
+- Sound: minimal-change kernel rebuild (`CONFIG_SND_HDA_HWDEP=y`, `CONFIG_SND_HDA_RECONFIG=y`, cmdline `snd_intel_dspcfg.dsp_driver=1`), `gbos/audio-fix.sh`
+- Persistent storage: `FROM=nvme` in `hook.sh` puts `/data` on the `GBOS_DATA` partition
+- Added `install.sh`, `ABOUT.md`, prebuilt `kernel/BOOTX64.EFI`

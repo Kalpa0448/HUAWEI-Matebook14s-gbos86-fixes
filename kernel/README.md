@@ -43,3 +43,16 @@ console=tty0 loglevel=8 ignore_loglevel printk.devkmsg=on printk.time=1 earlypri
 
 关键追加项：`snd_intel_dspcfg.dsp_driver=1` — 强制 legacy `snd_hda_intel`（PCH）驱动，
 不用 SOF；`/proc/asound/cards` 变为 `0 [PCH ]: HDA-Intel - HDA Intel PCH`。
+
+
+## build_kernel_ds.sh（含 droidspaces 选项）
+
+`build_kernel_ds.sh` 与 `build_kernel_min.sh` 相同，只是多打开了 droidspaces 需要的选项：
+
+```
+-e SYSVIPC -e POSIX_MQUEUE -e PID_NS -e IPC_NS -e CGROUP_DEVICE -e DEVTMPFS
+-e USER_NS -e MACVLAN -e IP6_NF_NAT -e IP6_NF_TARGET_MASQUERADE
+-e BRIDGE_NETFILTER -e NF_TABLES -e NETFILTER_XT_MATCH_ADDRTYPE
+```
+
+用法与 `build_kernel_min.sh` 一样。仓库里的 `kernel/BOOTX64.EFI` 就是用这个脚本编译的（同时保留了 `SND_HDA_HWDEP` / `SND_HDA_RECONFIG` 和 cmdline 的 `snd_intel_dspcfg.dsp_driver=1`）。

@@ -10,6 +10,7 @@
 - 🔌 **USB 外接存储**：让 U 盘 / 移动硬盘能被系统识别（FAT32 / exFAT；NTFS 不行）
 - 🖱️ **触摸板**：调整轻点点击（tap-to-click）阈值，滑动不再被误识别为点击
 - 🌐 **网络感叹号**：把网络验证地址从 Google 换成国内可访问的，联网后不再有感叹号（国外用户装的时候加 `--no-captive-portal` 跳过）
+- 📦 **droidspaces**：内核打开了 droidspaces 需要的选项（命名空间 / IPC / devtmpfs 等），可以直接用它跑 Linux 容器
 
 ## 为什么没有声音
 
