@@ -537,6 +537,21 @@ GNOME's `tap-and-drag=true`.
 
 Stricter: 0.8 / 0.12. To disable tap-to-click entirely add `gestureProp.Tap_Enable = 0`.
 
+### A second bug: the IDC was never actually written
+
+The stock `hook.sh` used init's `copy` command in post-fs-data to copy the IDC from `/postinstall` (vfat)
+to `/data/system/devices/idc/`, but init refuses:
+
+```
+Command 'copy ...' failed: Could not read input file '...': Skipping insecure file
+```
+
+(vfat files are 0777, considered insecure) -> the directory stayed empty and InputReader logged
+`No input device configuration file found for device 'GXTP7863:00 27C6:01E0 Touchpad'` -> all gesture
+settings were the defaults (hence the inconsistent touchpad feel).
+
+Now `gbos/touchpad-idc.sh` + the `gbos_touchpad_idc` service (root shell `cat` at post-fs-data) write the file.
+
 ### Verify
 
 After boot `/data/system/devices/idc/Vendor_27c6_Product_01e0.idc` contains those three lines;

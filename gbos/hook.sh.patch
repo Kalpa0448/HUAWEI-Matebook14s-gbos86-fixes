@@ -1,5 +1,5 @@
 --- a/hook.sh	2026-12-18 00:06:34.000000000 +0800
-+++ b/hook.sh	2026-12-21 00:40:22.000000000 +0800
++++ b/hook.sh	2026-12-21 23:01:24.000000000 +0800
 @@ -7,6 +7,15 @@
    sync 2>/dev/null || true
  fi
@@ -27,16 +27,21 @@
    # The Trusty security VM never answers here (software KeyMint/Gatekeeper replace it) but spins one CPU core at 100%: stopped once
    # booted. TRUSTY_VM=1 in gbos.cfg keeps it running (for debugging).
    if [ "${TRUSTY_VM:-0}" = 1 ]; then TRUSTYSTOP="# gbos: Trusty VM kept (TRUSTY_VM=1)"; else TRUSTYSTOP="stop trusty_security_protected_vm_launcher"; fi
-@@ -258,7 +271,7 @@
+@@ -258,11 +271,9 @@
    if [ "${TOUCHPAD_FLICK:-1}" != 0 ]; then
      for tp in $(gbos_touchpads); do
        IDCN=Vendor_${tp%:*}_Product_${tp#*:}.idc
 -      printf 'device.internal = 1\ntouch.deviceType = touchPad\ngestureProp.Drumroll_Suppression_Enable = 0\ngestureProp.Change_Timeout = 0.02\n' > $L/$IDCN \
 +      printf 'device.internal = 1\ntouch.deviceType = touchPad\ngestureProp.Drumroll_Suppression_Enable = 0\ngestureProp.Change_Timeout = 0.02\ngestureProp.Tap_Move_Distance = 1.3\ngestureProp.Tap_Timeout = 0.18\ngestureProp.Tap_Drag_Enable = 1\n' > $L/$IDCN \
          && IDCRC="$IDCRC
-     copy /postinstall/gbos/logs/boot-$N/$IDCN /data/system/devices/idc/$IDCN
-     chown system system /data/system/devices/idc/$IDCN
-@@ -291,6 +304,25 @@
+-    copy /postinstall/gbos/logs/boot-$N/$IDCN /data/system/devices/idc/$IDCN
+-    chown system system /data/system/devices/idc/$IDCN
+-    chmod 0644 /data/system/devices/idc/$IDCN" && log "hook: touchpad $tp: IDC with Change_Timeout=0.02 queued"
++    start gbos_touchpad_idc" && log "hook: touchpad $tp: IDC queued (gbos_touchpad_idc writes it)"
+     done
+     [ -n "$IDCRC" ] && IDCRC="    mkdir /data/system 0775 system system
+     mkdir /data/system/devices 0775 system system
+@@ -291,6 +302,32 @@
      group root
      seclabel u:r:shell:s0
  
@@ -59,10 +64,17 @@
 +    seclabel u:r:shell:s0
 +    oneshot
 +
++# Touchpad IDC writer: writes the IDC into /data/system/devices/idc (init's 'copy' refuses vfat: Skipping insecure file).
++service gbos_touchpad_idc /system/bin/sh /postinstall/gbos/touchpad-idc.sh
++    user root
++    group root system
++    seclabel u:r:shell:s0
++    oneshot
++
  # Sound diagnostics, 60 s after boot: ALSA cards/PCMs/codec (incl. control names) and audioserver state.
  service gbos_audiodiag /system/bin/sh -c "sleep 60; cd /proc/asound; ( head -n 3000 cards pcm devices card*/id card*/codec*; ls -l /dev/snd; grep '^N: Name' /proc/bus/input/devices; dumpsys media.audio_flinger; dumpsys media.audio_policy ) > /postinstall/gbos/logs/boot-$N/audio.txt 2>&1; sh /postinstall/gbos/audio/mixdiag.sh $N"
      user root
-@@ -327,6 +359,9 @@
+@@ -327,6 +364,9 @@
      start gbos_wmsize
      start gbos_displaydiag
      start gbos_aidiag
@@ -72,7 +84,7 @@
      start gbos_ksu
  
  # update_engine runs normally to satisfy GMS binder without crashing
-@@ -583,12 +618,26 @@
+@@ -583,12 +623,26 @@
    echo '<manifest version="9.0" type="device"/>' > /tmp/gatekeeper.xml && mount --bind /tmp/gatekeeper.xml $GK \
      && log "hook: Trusty Gatekeeper hidden, no soft_gk (no lock-screen password)"
  fi

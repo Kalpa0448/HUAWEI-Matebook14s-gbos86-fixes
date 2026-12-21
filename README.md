@@ -517,6 +517,21 @@ gestureProp.Tap_Drag_Enable = 1
 
 想更严可改成 0.8 / 0.12；想完全关掉 tap-to-click 可加 `gestureProp.Tap_Enable = 0`。
 
+### ⚠️ 另一个坑：IDC 其实一直没写进去
+
+原版 `hook.sh` 在 gbos.rc 的 post-fs-data 里用 init 的 `copy` 命令把 IDC 从 `/postinstall`（vfat）复制到
+`/data/system/devices/idc/`，但 init 会拒绝：
+
+```
+Command 'copy ...' failed: Could not read input file '...': Skipping insecure file
+```
+
+（vfat 文件权限是 0777，被 init 判为 insecure）→ `/data/system/devices/idc/` 一直是空的，
+InputReader 日志里 `No input device configuration file found for device 'GXTP7863:00 27C6:01E0 Touchpad'`
+→ 手势参数全是默认值（所以触摸板“一会儿正常一会儿不正常”）。
+
+现在改为 `gbos/touchpad-idc.sh` + `gbos_touchpad_idc` 服务（post-fs-data 时 root shell 直接 `cat` 写入该文件）。
+
 ### 验证
 
 开机后 `/data/system/devices/idc/Vendor_27c6_Product_01e0.idc` 里有上面三行；滑动不再误触，轻点仍能点击。

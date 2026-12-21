@@ -23,6 +23,7 @@
 #    8. USB 外接存储：改 hook.sh 的 vold USB 规则判断（只对 USB 启动盘删规则；NVMe 安装保留 → 外接 USB 存储可用）
 #    9. 触摸板：给 hook.sh 的触摸板 IDC 加 Tap_Move_Distance=1.3 / Tap_Timeout=0.18 / Tap_Drag_Enable=1（对齐 Ubuntu libinput）
 #   10. Captive portal：装 captive-portal.sh + 加 gbos_captiveportal 服务，网络验证地址换成国内 MIUI generate_204（去掉感叹号）
+#   11. 触摸板 IDC：touchpad-idc.sh + gbos_touchpad_idc 服务（init 的 copy 拒绝 vfat 文件，改成 shell 写 /data/system/devices/idc）
 # ============================================================
 set -euo pipefail
 
@@ -323,6 +324,54 @@ service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh\
   fi
   say "hook.sh 已增加 gbos_captiveportal 服务"
 fi
+fi
+
+# ---------- 5g. 触摸板 IDC 写入方式修复（init 的 copy 拒绝 vfat 文件） ----------
+# hook.sh 里用 init 的 `copy` 命令把 IDC 从 /postinstall（vfat）复制到 /data/system/devices/idc，
+# init 会拒绝: "Skipping insecure file"（vfat 权限 0777）→ 触摸板 IDC 从来没生效过。
+# 改成 touchpad-idc.sh：post-fs-data 时由 root shell 直接 cat 写入。
+cp -f "$SCRIPT_DIR/gbos/touchpad-idc.sh" "$GBOSSYS/gbos/touchpad-idc.sh"
+chmod 755 "$GBOSSYS/gbos/touchpad-idc.sh" 2>/dev/null || true
+say "已安装 touchpad-idc.sh"
+
+if grep -q 'service gbos_touchpad_idc' "$HOOK"; then
+  say "hook.sh 已有 gbos_touchpad_idc 服务，跳过"
+else
+  say "正在改 hook.sh：触摸板 IDC 改为 shell 写入..."
+  command -v python3 >/dev/null 2>&1 || fail "需要 python3 来改 hook.sh 的 IDCRC 段（或按 README 第 12 节手动改）"
+  python3 - "$HOOK" <<'PYEOF'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+if "gbos_touchpad_idc" in s:
+    print("already patched")
+    sys.exit(0)
+old = """        && IDCRC="$IDCRC
+    copy /postinstall/gbos/logs/boot-$N/$IDCN /data/system/devices/idc/$IDCN
+    chown system system /data/system/devices/idc/$IDCN
+    chmod 0644 /data/system/devices/idc/$IDCN" && log "hook: touchpad $tp: IDC with Change_Timeout=0.02 queued"
+"""
+new = """        && IDCRC="$IDCRC
+    start gbos_touchpad_idc" && log "hook: touchpad $tp: IDC queued (gbos_touchpad_idc writes it)"
+"""
+if old not in s:
+    print("IDCRC block not found")
+    sys.exit(3)
+p.write_text(s.replace(old, new, 1))
+print("IDCRC block patched")
+PYEOF
+  if ! grep -q '^# Sound diagnostics' "$HOOK"; then
+    fail "hook.sh 里没找到 '# Sound diagnostics' 锚点，无法添加 gbos_touchpad_idc 服务。"
+  fi
+  sed -i '/^# Sound diagnostics/i\
+# Touchpad IDC writer: writes the IDC into /data/system/devices/idc (init copy refuses vfat: Skipping insecure file).\
+service gbos_touchpad_idc /system/bin/sh /postinstall/gbos/touchpad-idc.sh\
+    user root\
+    group root system\
+    seclabel u:r:shell:s0\
+    oneshot\
+' "$HOOK"
+  say "hook.sh 已改为 gbos_touchpad_idc（shell 写 IDC）"
 fi
 
 # ---------- 6. 内核 ----------
