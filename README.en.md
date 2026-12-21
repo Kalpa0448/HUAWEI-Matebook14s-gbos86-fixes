@@ -48,7 +48,7 @@ What the script does automatically:
 6. USB storage: patches `hook.sh` so vold's USB rule is only removed for a USB boot stick (kept on NVMe installs, section 10)
 7. Touchpad: tap-to-click tuning in the IDC (Ubuntu libinput values) + `gbos/touchpad-idc.sh` and `gbos_touchpad_idc` service (section 11)
 8. Captive portal: `gbos/captive-portal.sh` + `gbos_captiveportal` service (asks Y/n; outside China choose n or pass `--no-captive-portal`, section 12)
-9. Replaces the kernel with `kernel/BOOTX64.EFI` (`snd_intel_dspcfg.dsp_driver=1`, HDA HWDEP, droidspaces options)
+9. Replaces the kernel: default `kernel/BOOTX64.EFI` (includes `snd_intel_dspcfg.dsp_driver=1`, HDA HWDEP, droidspaces options; interactively asks `安装支持 droidspaces 的内核？[Y/n]` — choosing n uses the plain `kernel/BOOTX64-nodroidspaces.EFI` without the droidspaces options)
 
 > ⚠️ **After a gbOS86 system update**: an update overwrites `hook.sh` and `BOOTX64.EFI`.
 > Simply run `sudo bash install.sh` again — it restores the sound fix,
@@ -56,7 +56,8 @@ What the script does automatically:
 
 Options: `--force` (continue even if the machine model doesn't match),
 `--no-kernel` (install only the codec fix, keep the current kernel),
-`--no-captive-portal` (skip the captive portal change, keep Google's default network validation URLs — **use this outside China**).
+`--no-captive-portal` (skip the captive portal change, keep Google's default network validation URLs — **use this outside China**),
+`--captive-portal` / `--droidspaces` / `--no-droidspaces` (no prompt, pick that choice directly).
 
 Section 4 below has the manual steps for people who want the details.
 
@@ -632,12 +633,23 @@ CONFIG_BRIDGE_NETFILTER  CONFIG_NF_TABLES  CONFIG_NETFILTER_XT_MATCH_ADDRTYPE
 
 Build script: `kernel/build_kernel_ds.sh` (same as `build_kernel_min.sh` plus those `-e` options).
 
+### Optional at install time
+
+The kernel is a choice in `install.sh`:
+
+- Interactive runs (`sudo bash install.sh`) ask **`安装支持 droidspaces 的内核？[Y/n]`**: Enter / Y -> `kernel/BOOTX64.EFI` (droidspaces); `n` -> `kernel/BOOTX64-nodroidspaces.EFI` (plain)
+- Non-interactive runs default to the droidspaces kernel
+- Or pass explicitly: `--droidspaces` / `--no-droidspaces` (no prompt); `--no-kernel` skips the kernel entirely
+
 ### Verify
 
 After reboot run `droidspaces check` (or open the Droidspaces app) — required items should be green and
 containers should start.
 
 ## Changelog
+
+### 2026-12-21 (3rd update)
+- `install.sh` / kernel: the droidspaces-enabled kernel is now a choice — interactive prompt `安装支持 droidspaces 的内核？[Y/n]`, or `--droidspaces` / `--no-droidspaces`; added the plain kernel `kernel/BOOTX64-nodroidspaces.EFI` (no droidspaces options); replacement decided by sha256 comparison
 
 ### 2026-12-21 (2nd update)
 - **Touchpad (key fix)**: the gbos.rc used init's `copy` to copy the touchpad IDC from vfat, which init

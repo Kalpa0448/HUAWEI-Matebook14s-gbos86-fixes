@@ -50,12 +50,12 @@ sudo bash install.sh
 6. USB 外接存储：改 `hook.sh` 里的 vold USB 规则判断，只对 USB 启动盘删规则（NVMe 安装保留 → 外接 USB 存储可用，见第 10 节）
 7. 触摸板：给 `hook.sh` 的触摸板 IDC 加 tap 调参（对齐 Ubuntu libinput），并装 `gbos/touchpad-idc.sh` + `gbos_touchpad_idc` 服务（见第 11 节）
 8. Captive portal：装 `gbos/captive-portal.sh` + `gbos_captiveportal` 服务（会询问 Y/n，国外用户可选 n 或加 `--no-captive-portal`，见第 12 节）
-9. 换上内核 `kernel/BOOTX64.EFI`（含 `snd_intel_dspcfg.dsp_driver=1`、HDA HWDEP、droidspaces 选项）
+9. 换上内核：默认 `kernel/BOOTX64.EFI`（含 `snd_intel_dspcfg.dsp_driver=1`、HDA HWDEP、droidspaces 选项；交互时会问 `安装支持 droidspaces 的内核？[Y/n]`，选 n 则用不含 droidspaces 选项的 `kernel/BOOTX64-nodroidspaces.EFI`）
 
 > ⚠️ **gbOS86 系统更新（Update）之后**：更新会覆盖 `hook.sh` 和 `BOOTX64.EFI`，
 > 更新完请**再运行一次** `sudo bash install.sh` —— 它会同时恢复声音修复、`/data` 持久化（`FROM=nvme`）、相机桥接和 USB 外接存储。
 
-参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）、`--no-captive-portal`（跳过 captive portal 改动，保留 Google 默认网络验证地址——**国外用户请加这个**）。
+参数：`--force`（机型不匹配也继续）、`--no-kernel`（只装 codec 修复，不换内核）、`--no-captive-portal`（跳过 captive portal 改动，保留 Google 默认网络验证地址——**国外用户请加这个**）、`--captive-portal` / `--droidspaces` / `--no-droidspaces`（不询问，直接选定该选项）。
 
 下面第 4 节是手动安装步骤，供想了解细节的人参考。
 
@@ -606,11 +606,22 @@ CONFIG_BRIDGE_NETFILTER  CONFIG_NF_TABLES  CONFIG_NETFILTER_XT_MATCH_ADDRTYPE
 
 构建脚本：`kernel/build_kernel_ds.sh`（在 `build_kernel_min.sh` 的基础上多开上面这些 `-e` 选项，其余相同）。
 
+### 安装时可选
+
+`install.sh` 里内核是可选的：
+
+- 交互运行时（直接 `sudo bash install.sh`）会询问 **`安装支持 droidspaces 的内核？[Y/n]`**：回车 / Y → `kernel/BOOTX64.EFI`（droidspaces 版）；`n` → `kernel/BOOTX64-nodroidspaces.EFI`（普通版）
+- 非交互运行默认装 droidspaces 版
+- 也可显式传参：`--droidspaces` / `--no-droidspaces`（不询问）；`--no-kernel` 完全不换内核
+
 ### 验证
 
 重启进 gbOS 后跑 `droidspaces check`（或打开 Droidspaces App），必需项应全绿，可以起容器。
 
 ## 更新日志
+
+### 2026-12-21（第 3 次更新）
+- `install.sh` / 内核：把“支持 droidspaces 的内核”做成可选——交互时询问「安装支持 droidspaces 的内核？[Y/n]」，也可用 `--droidspaces` / `--no-droidspaces` 指定；新增普通版内核 `kernel/BOOTX64-nodroidspaces.EFI`（不含 droidspaces 选项），按 sha256 判断是否需要替换
 
 ### 2026-12-21（第 2 次更新）
 - **触摸板（关键修复）**：gbos.rc 里原来用 init 的 `copy` 从 vfat 复制触摸板 IDC，被 init 以 `Skipping insecure file` 拒绝 → IDC 从未生效（手势参数一直是默认值）。新增 `gbos/touchpad-idc.sh` + `gbos_touchpad_idc` 服务（post-fs-data 时 root shell 直接写 `/data/system/devices/idc`）

@@ -10,13 +10,15 @@
 #      --no-kernel           只装 codec 修复脚本，不换内核
 #      --no-captive-portal   跳过 captive portal 修改（保留 Google 默认网络验证地址，国外用户用）
 #      --captive-portal      不询问，直接改成国内网络验证地址（交互运行时会问 Y/n）
+#      --droidspaces         不询问，装支持 droidspaces 的内核（kernel/BOOTX64.EFI，默认）
+#      --no-droidspaces      不询问，装普通内核（kernel/BOOTX64-nodroidspaces.EFI，不含 droidspaces 选项）
 #
 #  它做的事：
 #    1. 找到 GBOSSYS 分区（标签 GBOSSYS）
 #    2. 备份 hook.sh 和原来的 BOOTX64.EFI 到家目录
 #    3. 把 audio-fix.sh + hda-verb-static 放进 GBOSSYS/gbos/
 #    4. 给 GBOSSYS/gbos/hook.sh 打补丁（加开机服务 gbos_hdafix）
-#    5. 把带 dsp_driver=1 的内核放进 ESP 的 EFI/gbos86/BOOTX64.EFI
+#    5. 把内核放进 ESP 的 EFI/gbos86/BOOTX64.EFI（可选：支持 droidspaces 的版本 / 普通版本，交互时询问）
 #    6. 补上 FROM=nvme（如果没设且硬盘有 GBOS_DATA 分区）→ /data 放硬盘，不再放内存
 #    7. 相机桥接：v4l2loopback + 假 UVC 0408:4052（cam-bridge.sh、cam/*、kmod/v4l2loopback.ko）
 #       + 给 hook.sh 加 gbos_cambridge 开机服务（懒加载 feeder：相机 App 用的时候才开摄像头）
@@ -32,12 +34,16 @@ FORCE=0
 NO_KERNEL=0
 NO_CAPTIVE=0
 CAPTIVE_SET=0
+DROIDSPACES=1
+DROIDSPACES_SET=0
 for a in "$@"; do
   case "$a" in
     --force) FORCE=1 ;;
     --no-kernel) NO_KERNEL=1 ;;
     --no-captive-portal) NO_CAPTIVE=1; CAPTIVE_SET=1 ;;
     --captive-portal) NO_CAPTIVE=0; CAPTIVE_SET=1 ;;
+    --droidspaces) DROIDSPACES=1; DROIDSPACES_SET=1 ;;
+    --no-droidspaces) DROIDSPACES=0; DROIDSPACES_SET=1 ;;
     *) echo "未知参数: $a"; exit 1 ;;
   esac
 done
@@ -374,20 +380,40 @@ service gbos_touchpad_idc /system/bin/sh /postinstall/gbos/touchpad-idc.sh\
   say "hook.sh 已改为 gbos_touchpad_idc（shell 写 IDC）"
 fi
 
-# ---------- 6. 内核 ----------
+# ---------- 6. 内核（可选：支持 droidspaces 的版本 / 普通版本） ----------
 if [ "$NO_KERNEL" = 1 ]; then
   say "--no-kernel: 跳过内核替换"
 elif [ -z "$ESP" ]; then
   say "跳过内核替换（找不到 ESP）"
 else
-  KERN="$ESP/EFI/gbos86/BOOTX64.EFI"
-  if grep -aq 'snd_intel_dspcfg.dsp_driver=1' "$KERN"; then
-    say "ESP 里的内核已包含 dsp_driver=1，跳过"
-  elif [ -f "$SCRIPT_DIR/kernel/BOOTX64.EFI" ]; then
-    cp -f "$SCRIPT_DIR/kernel/BOOTX64.EFI" "$KERN"
-    say "已替换内核: $KERN"
+  # 没给 --droidspaces / --no-droidspaces 且是交互终端时，询问一下
+  if [ "$DROIDSPACES_SET" != 1 ] && [ -t 0 ]; then
+    echo
+    echo "============================================================"
+    echo " 内核版本选择（droidspaces）"
+    echo "   droidspaces 版：多了 CONFIG_SYSVIPC / PID_NS / IPC_NS / DEVTMPFS / USER_NS 等选项，"
+    echo "                    可以直接跑 droidspaces 容器（推荐，默认）"
+    echo "   普通版：        不含这些选项（和原版 gbOS 内核一样的网络/命名空间配置）"
+    echo "   需要 droidspaces 选 Y -> 回车；不需要选 n"
+    read -r -p " 安装支持 droidspaces 的内核？[Y/n] " _ans || _ans=""
+    case "${_ans:-Y}" in
+      n|N|no|No|NO) DROIDSPACES=0 ;;
+    esac
+    echo "============================================================"
+  fi
+  if [ "$DROIDSPACES" = 1 ]; then
+    SRC_KERN="$SCRIPT_DIR/kernel/BOOTX64.EFI"; KNAME="droidspaces 版"
   else
-    say "警告: 仓库里没有 kernel/BOOTX64.EFI，跳过内核替换。"
+    SRC_KERN="$SCRIPT_DIR/kernel/BOOTX64-nodroidspaces.EFI"; KNAME="普通版（无 droidspaces）"
+  fi
+  KERN="$ESP/EFI/gbos86/BOOTX64.EFI"
+  if [ ! -f "$SRC_KERN" ]; then
+    say "警告: 仓库里没有 $(basename "$SRC_KERN")，跳过内核替换。"
+  elif [ "$(sha256sum "$SRC_KERN" | cut -d' ' -f1)" = "$(sha256sum "$KERN" | cut -d' ' -f1)" ]; then
+    say "ESP 里的内核已经是 $KNAME（相同），跳过"
+  else
+    cp -f "$SRC_KERN" "$KERN"
+    say "已替换内核（$KNAME）: $KERN"
   fi
 fi
 
