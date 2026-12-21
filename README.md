@@ -612,16 +612,16 @@ CONFIG_BRIDGE_NETFILTER  CONFIG_NF_TABLES  CONFIG_NETFILTER_XT_MATCH_ADDRTYPE
 
 ## 更新日志
 
+### 2026-12-21（第 2 次更新）
+- **触摸板（关键修复）**：gbos.rc 里原来用 init 的 `copy` 从 vfat 复制触摸板 IDC，被 init 以 `Skipping insecure file` 拒绝 → IDC 从未生效（手势参数一直是默认值）。新增 `gbos/touchpad-idc.sh` + `gbos_touchpad_idc` 服务（post-fs-data 时 root shell 直接写 `/data/system/devices/idc`）
+- `install.sh`：新增步骤 5g（触摸板 IDC 写盘）
+
 ### 2026-12-21（第 1 次更新，整体提交）
 - 触摸板：tap-to-click 阈值对齐 Ubuntu libinput（`Tap_Move_Distance=1.3`、`Tap_Timeout=0.18`、`Tap_Drag_Enable=1`）
 - Captive portal：网络验证地址改成国内小米 MIUI `generate_204`，去掉网络图标感叹号；`install.sh` 加交互询问和 `--no-captive-portal` / `--captive-portal`
 - 内核：打开 droidspaces 所需选项（SYSVIPC、POSIX_MQUEUE、PID_NS、IPC_NS、DEVTMPFS、CGROUP_DEVICE、USER_NS、MACVLAN、IP6_NF_NAT、IP6_NF_TARGET_MASQUERADE、BRIDGE_NETFILTER、NF_TABLES、NETFILTER_XT_MATCH_ADDRTYPE），`kernel/BOOTX64.EFI` 更新，新增 `kernel/build_kernel_ds.sh`
 - USB 外接存储：NVMe 安装时保留 vold 的 USB 规则（原来无条件删除导致 Android 看不到 U 盘），`install.sh` 步骤 5d
 - `install.sh`：新增步骤 5e（触摸板）、5f（captive portal）；README 副标题加序号
-
-### 2026-12-21（第 2 次更新）
-- **触摸板（关键修复）**：gbos.rc 里原来用 init 的 `copy` 从 vfat 复制触摸板 IDC，被 init 以 `Skipping insecure file` 拒绝 → IDC 从未生效（手势参数一直是默认值）。新增 `gbos/touchpad-idc.sh` + `gbos_touchpad_idc` 服务（post-fs-data 时 root shell 直接写 `/data/system/devices/idc`）
-- `install.sh`：新增步骤 5g（触摸板 IDC 写盘）
 
 ### 2026-12-20
 - 相机：v4l2loopback + 假 UVC 0408:4052 桥接，懒加载 `v4l2copy`（不用时相机指示灯灭），去掉 VcEffects/AutoFraming 的 `effect_config_usb.json`；`install.sh` 步骤 5c
