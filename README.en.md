@@ -646,7 +646,35 @@ The kernel is a choice in `install.sh`:
 After reboot run `droidspaces check` (or open the Droidspaces app) — required items should be green and
 containers should start.
 
+### ⚠️ Kernel config vs kernel modules (module_layout CRC)
+
+Changing the kernel config (the options above) changes the CRC of the kernel's `module_layout` symbol
+(droidspaces build `0xba345ab0`, plain build `0xd64c2ba2`). Companion `.ko` modules must be built with the
+same config, otherwise loading fails with:
+
+```
+disagrees about version of symbol module_layout
+```
+
+The repo has a v4l2loopback module for each kernel:
+
+| Kernel | Module |
+|---|---|
+| `kernel/BOOTX64.EFI` (droidspaces) | `gbos/kmod/v4l2loopback.ko` |
+| `kernel/BOOTX64-nodroidspaces.EFI` (plain) | `gbos/kmod/v4l2loopback-nodroidspaces.ko` |
+
+`install.sh` installs the right one as `GBOSSYS/gbos/kmod/v4l2loopback.ko` depending on the chosen kernel.
+(If you swap kernels or change the kernel config yourself, rebuild the module tree in `gbos/modules` with
+the same config too, or you get the same CRC mismatch.)
+
 ## Changelog
+
+### 2026-12-22
+- **Camera**: after the droidspaces kernel (config change -> `module_layout` CRC changed) the old `v4l2loopback.ko`
+  failed to load (`disagrees about version of symbol module_layout`) -> camera bridge dead, camera unusable;
+  rebuilt `gbos/kmod/v4l2loopback.ko` for the droidspaces kernel and added `gbos/kmod/v4l2loopback-nodroidspaces.ko`
+  for the plain kernel
+- `install.sh`: the kernel-variant prompt now comes earlier and installs the matching `v4l2loopback.ko`
 
 ### 2026-12-21 (3rd update)
 - `install.sh` / kernel: the droidspaces-enabled kernel is now a choice — interactive prompt `安装支持 droidspaces 的内核？[Y/n]`, or `--droidspaces` / `--no-droidspaces`; added the plain kernel `kernel/BOOTX64-nodroidspaces.EFI` (no droidspaces options); replacement decided by sha256 comparison

@@ -158,13 +158,41 @@ else
   say "hook.sh 已有 FROM=nvme，跳过"
 fi
 
+# ---------- 5b2. 内核版本选择（droidspaces 版 / 普通版） ----------
+# 内核配置决定 module_layout 的 CRC：droidspaces 版要用配套的 v4l2loopback.ko（gbos/kmod/v4l2loopback.ko），
+# 普通版用 gbos/kmod/v4l2loopback-nodroidspaces.ko（两者不能混用，否则 insmod 报 disagrees about version）。
+if [ "$NO_KERNEL" != 1 ] && [ "$DROIDSPACES_SET" != 1 ] && [ -t 0 ]; then
+  echo
+  echo "============================================================"
+  echo " 内核版本选择（droidspaces）"
+  echo "   droidspaces 版：多了 CONFIG_SYSVIPC / PID_NS / IPC_NS / DEVTMPFS / USER_NS 等选项，"
+  echo "                    可以直接跑 droidspaces 容器（推荐，默认）"
+  echo "   普通版：        不含这些选项（和原版 gbOS 内核一样的网络/命名空间配置）"
+  echo "   需要 droidspaces 选 Y -> 回车；不需要选 n"
+  read -r -p " 安装支持 droidspaces 的内核？[Y/n] " _ans || _ans=""
+  case "${_ans:-Y}" in
+    n|N|no|No|NO) DROIDSPACES=0 ;;
+  esac
+  echo "============================================================"
+fi
+if [ "$DROIDSPACES" = 1 ]; then
+  KNAME="droidspaces 版"; V4L2_KO="$SCRIPT_DIR/gbos/kmod/v4l2loopback.ko"
+else
+  KNAME="普通版（无 droidspaces）"; V4L2_KO="$SCRIPT_DIR/gbos/kmod/v4l2loopback-nodroidspaces.ko"
+fi
+
 # ---------- 5c. 相机桥接（v4l2loopback + 假 UVC 0408:4052 + 懒加载 feeder） ----------
 mkdir -p "$GBOSSYS/gbos/cam" "$GBOSSYS/gbos/kmod"
 cp -f "$SCRIPT_DIR/gbos/cam-bridge.sh" "$GBOSSYS/gbos/cam-bridge.sh"
 cp -f "$SCRIPT_DIR/gbos/cam/v4l2copy" "$GBOSSYS/gbos/cam/v4l2copy"
 cp -f "$SCRIPT_DIR/gbos/cam/fake_uvc_desc-640x480.bin" "$GBOSSYS/gbos/cam/fake_uvc_desc-640x480.bin"
 cp -f "$SCRIPT_DIR/gbos/cam/effect_config_usb.json" "$GBOSSYS/gbos/cam/effect_config_usb.json"
-cp -f "$SCRIPT_DIR/gbos/kmod/v4l2loopback.ko" "$GBOSSYS/gbos/kmod/v4l2loopback.ko"
+if [ -f "$V4L2_KO" ]; then
+  cp -f "$V4L2_KO" "$GBOSSYS/gbos/kmod/v4l2loopback.ko"
+  say "已安装 v4l2loopback.ko（$KNAME 配套版本）"
+else
+  say "警告: 仓库里没有 $(basename "$V4L2_KO")，跳过 v4l2loopback.ko"
+fi
 chmod 755 "$GBOSSYS/gbos/cam-bridge.sh" "$GBOSSYS/gbos/cam/v4l2copy" 2>/dev/null || true
 say "已安装相机桥接文件 (cam-bridge.sh, cam/v4l2copy, fake_uvc_desc, effect_config, v4l2loopback.ko)"
 
@@ -386,21 +414,6 @@ if [ "$NO_KERNEL" = 1 ]; then
 elif [ -z "$ESP" ]; then
   say "跳过内核替换（找不到 ESP）"
 else
-  # 没给 --droidspaces / --no-droidspaces 且是交互终端时，询问一下
-  if [ "$DROIDSPACES_SET" != 1 ] && [ -t 0 ]; then
-    echo
-    echo "============================================================"
-    echo " 内核版本选择（droidspaces）"
-    echo "   droidspaces 版：多了 CONFIG_SYSVIPC / PID_NS / IPC_NS / DEVTMPFS / USER_NS 等选项，"
-    echo "                    可以直接跑 droidspaces 容器（推荐，默认）"
-    echo "   普通版：        不含这些选项（和原版 gbOS 内核一样的网络/命名空间配置）"
-    echo "   需要 droidspaces 选 Y -> 回车；不需要选 n"
-    read -r -p " 安装支持 droidspaces 的内核？[Y/n] " _ans || _ans=""
-    case "${_ans:-Y}" in
-      n|N|no|No|NO) DROIDSPACES=0 ;;
-    esac
-    echo "============================================================"
-  fi
   if [ "$DROIDSPACES" = 1 ]; then
     SRC_KERN="$SCRIPT_DIR/kernel/BOOTX64.EFI"; KNAME="droidspaces 版"
   else

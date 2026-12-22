@@ -618,7 +618,30 @@ CONFIG_BRIDGE_NETFILTER  CONFIG_NF_TABLES  CONFIG_NETFILTER_XT_MATCH_ADDRTYPE
 
 重启进 gbOS 后跑 `droidspaces check`（或打开 Droidspaces App），必需项应全绿，可以起容器。
 
+### ⚠️ 内核配置与内核模块（module_layout CRC）
+
+改内核配置（开/关上面这些选项）会让内核的 `module_layout` 符号 CRC 变化
+（droidspaces 版 `0xba345ab0`，普通版 `0xd64c2ba2`）。配套的 `.ko` 模块必须用同一个内核配置编译，否则加载时报：
+
+```
+disagrees about version of symbol module_layout
+```
+
+仓库里两个 `v4l2loopback` 模块分别对应两种内核：
+
+| 内核 | 配套模块 |
+|---|---|
+| `kernel/BOOTX64.EFI`（droidspaces 版）| `gbos/kmod/v4l2loopback.ko` |
+| `kernel/BOOTX64-nodroidspaces.EFI`（普通版）| `gbos/kmod/v4l2loopback-nodroidspaces.ko` |
+
+`install.sh` 会按你选的内核自动装对应那个到 `GBOSSYS/gbos/kmod/v4l2loopback.ko`。
+（如果自己换内核/改内核配置，`gbos/modules` 里的模块树也要用同一配置重编，否则同样会 CRC 不匹配。）
+
 ## 更新日志
+
+### 2026-12-22
+- **相机**：droidspaces 内核（配置变化 → `module_layout` CRC 变）后旧 `v4l2loopback.ko` 加载失败（`disagrees about version of symbol module_layout`）→ 相机桥接失效、相机打不开；重编了 droidspaces 版 `gbos/kmod/v4l2loopback.ko`，并新增普通版配套的 `gbos/kmod/v4l2loopback-nodroidspaces.ko`
+- `install.sh`：内核版本选择（droidspaces / 普通版）提前询问，并按所选内核自动安装对应的 `v4l2loopback.ko`
 
 ### 2026-12-21（第 3 次更新）
 - `install.sh` / 内核：把“支持 droidspaces 的内核”做成可选——交互时询问「安装支持 droidspaces 的内核？[Y/n]」，也可用 `--droidspaces` / `--no-droidspaces` 指定；新增普通版内核 `kernel/BOOTX64-nodroidspaces.EFI`（不含 droidspaces 选项），按 sha256 判断是否需要替换
