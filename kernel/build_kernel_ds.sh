@@ -49,6 +49,7 @@ export PATH=$C/bin:\$PATH LD_LIBRARY_PATH=$C/lib:\$LD_LIBRARY_PATH
 # KernelSU reads its version from its own git checkout; the volume's files are root's, the
 # checkout on the host is not, so git would refuse it without this.
 git config --global --add safe.directory /build/inputs/KernelSU
+git config --global --add safe.directory /build/inputs/SukiSU-Nova
 mkdir -p /build/out
 # Continue the kernel build number ("Linux version ... #N"): the build increments the .version
 # file in the build directory, so the number of the kernel that is being replaced goes in.
@@ -75,7 +76,7 @@ done
 python3 \$P/sdw_sl7.py /build/src > /dev/null
 python3 \$P/sdw_link_skip.py /build/src > /dev/null
 python3 /host/kernel/isa_emu_patch/camera_7320.py /build/src
-P=/host/kernel/kernelsu sh /host/kernel/kernelsu/apply.sh | tail -2
+P=/host/kernel/kernelsu sh /host/kernel/kernelsu/apply_sukisu.sh | tail -4
 P=/host/kernel/surface sh /host/kernel/surface/apply.sh
 P=/host/kernel/max98390 sh /host/kernel/max98390/apply.sh
 

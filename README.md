@@ -637,7 +637,28 @@ disagrees about version of symbol module_layout
 `install.sh` 会按你选的内核自动装对应那个到 `GBOSSYS/gbos/kmod/v4l2loopback.ko`。
 （如果自己换内核/改内核配置，`gbos/modules` 里的模块树也要用同一配置重编，否则同样会 CRC 不匹配。）
 
+## 14. SukiSU-Nova（内置 root）
+
+内核内置的 root 方案是 **SukiSU-Nova**（`github.com/SukiSU-Nova/SukiSU-Nova`，main 分支）：
+
+- 通过 kprobes/kretprobes + `sys_enter` tracepoint 在运行时挂钩（不需要改内核源码）；要求 `CONFIG_KPROBES=y`、`CONFIG_EXT4_FS=y`（原配置已有）
+- 用到的选项：`CONFIG_KSU=y`、`CONFIG_KSU_MANUAL_SU=y`、`CONFIG_KPM=y`、`CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y`
+- 管理器包名：`com.sukisu.nova`（内核按这个包名 + 签名哈希认管理器）；其 ksud 就是管理器 APK 里的 `lib/x86_64/liblaapkjdiji.so`
+- 构建：`kernel/apply_sukisu.sh` + `kernel/build_kernel_ds.sh`
+
+设备端（GBOSSYS/gbos/ksu/）：`manager.apk` = SukiSU-Nova 管理器 APK，`ksud` = Nova 的 ksud，`install.sh` 里 `PKG=com.sukisu.nova`（不换的话，开机时那段会把 `/data/adb/ksud` 和旧 KernelSU 管理器装回旧版）。
+
+验证：重启后 `dmesg | grep -i -E 'ksu|sukisu'`，或打开 SukiSU-Nova 管理器（应该显示内核已工作）；`su -c id` 返回 `uid=0`。
+
 ## 更新日志
+
+### 2026-12-25（第 2 次更新）
+- **SukiSU-Nova（root）**：内核的 root 方案从 tiann/KernelSU 换成 SukiSU-Nova（`SukiSU-Nova/SukiSU-Nova` main 分支，kprobes + `sys_enter` tracepoint 运行时 hook，不需要改内核源码）
+  - 构建：`kernel/apply_sukisu.sh`（把 `drivers/kernelsu` 链接到 SukiSU-Nova 的 `kernel/`，`include/uapi` → `../../uapi` 软链保持，并给 in-tree 构建补 `-DCONFIG_KSU_*`）——`build_kernel_ds.sh` 已改为调用它
+  - 配置：`CONFIG_KSU=y`、`CONFIG_KSU_MANUAL_SU=y`、`CONFIG_KPM=y`、`CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y`（依赖 `KPROBES=y`、`EXT4_FS=y`、`KALLSYMS_ALL=y` 原配置已有），KSU_VERSION = 35198（4202 commits + 30000 + 996）
+  - 管理器的包名是 **`com.sukisu.nova`**：`GBOSSYS/gbos/ksu/manager.apk` 换成 SukiSU-Nova 管理器，`gbos/ksu/ksud` 换成其内置 ksud（管理器 APK 的 `lib/x86_64/liblaapkjdiji.so`），`gbos/ksu/install.sh` 的 `PKG` 改为 `com.sukisu.nova`，`/data/adb/ksud` 也换成 Nova 版（旧 KernelSU 的 `ksud`/`manager.apk` 留了 `.kernelsu.bak`）
+  - 重编 `kernel/BOOTX64.EFI`（droidspaces 版）并安装到 ESP，`gbos/modules` 同步；`v4l2loopback.ko` 重编结果与现有完全相同（无需更换）
+  - 普通版内核（`BOOTX64-nodroidspaces.EFI`）还没用 SukiSU-Nova 重编，仍是旧 KernelSU
 
 ### 2026-12-25
 - **适配 gbOS 2026-12-24 系统更新**（更新后 GBOSSYS 分区从 `nvme0n1p2` 8G 变成 `nvme0n1p6` 12G；`hook.sh` 换成新版，已自带上游的 vold USB 逻辑；内核配置新增 `ACCESSIBILITY` / `SPEAKUP` / IPU6 等选项）

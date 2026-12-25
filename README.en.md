@@ -667,7 +667,28 @@ The repo has a v4l2loopback module for each kernel:
 (If you swap kernels or change the kernel config yourself, rebuild the module tree in `gbos/modules` with
 the same config too, or you get the same CRC mismatch.)
 
+## 14. SukiSU-Nova (built-in root)
+
+The built-in root solution is **SukiSU-Nova** (`github.com/SukiSU-Nova/SukiSU-Nova`, main branch):
+
+- Hooks at runtime with kprobes/kretprobes + the `sys_enter` tracepoint (no kernel source patches); needs `CONFIG_KPROBES=y` and `CONFIG_EXT4_FS=y` (already set)
+- Options used: `CONFIG_KSU=y`, `CONFIG_KSU_MANUAL_SU=y`, `CONFIG_KPM=y`, `CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y`
+- Manager package: `com.sukisu.nova` (kernel matches the package name + signing hash); its ksud is `lib/x86_64/liblaapkjdiji.so` inside the manager APK
+- Build: `kernel/apply_sukisu.sh` + `kernel/build_kernel_ds.sh`
+
+On the stick (GBOSSYS/gbos/ksu/): `manager.apk` = SukiSU-Nova manager APK, `ksud` = Nova's ksud, `install.sh` has `PKG=com.sukisu.nova` (otherwise the boot-time script restores the old KernelSU manager and ksud).
+
+Verify: after reboot `dmesg | grep -i -E 'ksu|sukisu'`, or open the SukiSU-Nova manager; `su -c id` returns `uid=0`.
+
 ## Changelog
+
+### 2026-12-25 (2nd update)
+- **SukiSU-Nova (root)**: the in-kernel root solution switched from tiann/KernelSU to SukiSU-Nova (`SukiSU-Nova/SukiSU-Nova`, main branch: kprobes + `sys_enter` tracepoint runtime hooks, no kernel source hooks)
+  - Build: `kernel/apply_sukisu.sh` links `drivers/kernelsu` to SukiSU-Nova's `kernel/` (its `include/uapi` -> `../../uapi` symlink kept) and adds the in-tree `-DCONFIG_KSU_*` flags; `build_kernel_ds.sh` calls it
+  - Config: `CONFIG_KSU=y`, `CONFIG_KSU_MANUAL_SU=y`, `CONFIG_KPM=y`, `CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y` (needs `KPROBES=y`, `EXT4_FS=y`, `KALLSYMS_ALL=y`, already in the config), KSU_VERSION 35198 (4202 commits + 30000 + 996)
+  - Manager package name is **`com.sukisu.nova`**: `GBOSSYS/gbos/ksu/manager.apk` is the SukiSU-Nova manager, `gbos/ksu/ksud` is its bundled ksud (`lib/x86_64/liblaapkjdiji.so` from the APK), `gbos/ksu/install.sh` uses `PKG=com.sukisu.nova`, and `/data/adb/ksud` was replaced too (old KernelSU files kept as `*.kernelsu.bak`)
+  - Rebuilt `kernel/BOOTX64.EFI` (droidspaces) and installed it to the ESP, synced `gbos/modules`; `v4l2loopback.ko` rebuilt identical (no change needed)
+  - The plain kernel (`BOOTX64-nodroidspaces.EFI`) was not rebuilt with SukiSU-Nova yet (still old KernelSU)
 
 ### 2026-12-25
 - **Adapt to the gbOS 2026-12-24 system update** (GBOSSYS moved from `nvme0n1p2` 8G to `nvme0n1p6` 12G; new `hook.sh` already includes upstream vold USB logic; new kernel config adds `ACCESSIBILITY` / `SPEAKUP` / IPU6 etc.)
