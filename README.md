@@ -645,6 +645,7 @@ disagrees about version of symbol module_layout
   - 新版 hook.sh 的 boot_completed 段里没有 `    start gbos_aidiag` 这一行（改成了变量），原来给它加 `start` 行的 sed 失效 → 新增 `boot_start_add` 助手，按多个锚点（`start gbos_ksu` 等）插入，并补加之前漏掉的 `start gbos_hdafix` / `gbos_cambridge` / `gbos_captiveportal`
   - 第 5d 步：检测到新版 hook.sh 已有上游 vold 逻辑（`gbos_hide_boot_usb_from_vold`）直接跳过，不再因找不到旧文本而中止整个脚本（之前会导致内核步骤根本没执行 → droidspaces 显示不支持）
 - 用新配置重编内核 `kernel/BOOTX64.EFI`（原版新配置 + `SND_HDA_HWDEP`/`SND_HDA_RECONFIG` + `dsp_driver=1` + droidspaces 选项），`kernel/shipped_cmdline.txt` 同步成新 cmdline（`loglevel=4`、`speakup.synth=soft` + `snd_intel_dspcfg.dsp_driver=1`）；`gbos/modules` 模块树同步（450 个 .ko）；`gbos/kmod/v4l2loopback.ko` 按新内核重编
+- 同时用新配置重编了普通版内核 `kernel/BOOTX64-nodroidspaces.EFI` 和配套的 `gbos/kmod/v4l2loopback-nodroidspaces.ko`（module_layout CRC 0xd64c2ba2，与更新后 gbOS 自带模块树一致）
 
 ### 2026-12-22
 - **相机**：droidspaces 内核（配置变化 → `module_layout` CRC 变）后旧 `v4l2loopback.ko` 加载失败（`disagrees about version of symbol module_layout`）→ 相机桥接失效、相机打不开；重编了 droidspaces 版 `gbos/kmod/v4l2loopback.ko`，并新增普通版配套的 `gbos/kmod/v4l2loopback-nodroidspaces.ko`
