@@ -56,6 +56,23 @@ fi
 say()  { echo "[gbos-audio] $*"; }
 fail() { echo "[gbos-audio] 错误: $*" >&2; exit 1; }
 
+# 在 hook.sh 的 boot_completed 段里加一行 "    start <服务名>"
+# （新版 gbOS 的 hook.sh 把 start 行改成了变量/换过位置，所以按几个锚点依次找）
+boot_start_add() {
+  local svc="$1" line="    start $1" n anchor
+  grep -qxF "$line" "$HOOK" && return 0
+  for anchor in '    start gbos_ksu' '    start gbos_aidiag' '    start gbos_optimize' '    start gbos_devname'; do
+    n=$(grep -nxF -m1 -- "$anchor" "$HOOK" | cut -d: -f1)
+    if [ -n "$n" ]; then
+      sed -i "${n}a\\$line" "$HOOK"
+      say "已给 hook.sh 的 boot_completed 加: $line"
+      return 0
+    fi
+  done
+  say "警告: hook.sh 里找不到 boot_completed 的 start 锚点，请手动在 on property:sys.boot_completed=1 段加一行: $line"
+  return 1
+}
+
 # ---------- 0. 检查机型 ----------
 if [ -r /sys/class/dmi/id/product_name ]; then
   PROD="$(cat /sys/class/dmi/id/product_name)"
@@ -132,9 +149,9 @@ service gbos_hdafix /system/bin/sh /postinstall/gbos/audio-fix.sh\
     group root audio\
     seclabel u:r:shell:s0\
 ' "$HOOK"
-  sed -i '/^    start gbos_aidiag$/a\    start gbos_hdafix' "$HOOK"
-  say "hook.sh 已打补丁"
+  say "hook.sh 已打补丁（service gbos_hdafix）"
 fi
+boot_start_add gbos_hdafix || true
 
 # ---------- 5b. 确保 /data 在硬盘上（FROM=nvme），不在内存里 ----------
 # gbOS 默认把 /data 放 tmpfs（内存）。如果机器上有 GBOS_DATA 分区，就让 stage0 用它。
@@ -210,20 +227,16 @@ service gbos_cambridge /system/bin/sh /postinstall/gbos/cam-bridge.sh\
     group root audio camera usb\
     seclabel u:r:shell:s0\
 ' "$HOOK"
-  if grep -q '^    start gbos_hdafix$' "$HOOK"; then
-    sed -i '/^    start gbos_hdafix$/a\    start gbos_cambridge' "$HOOK"
-  else
-    sed -i '/^    start gbos_aidiag$/a\    start gbos_cambridge' "$HOOK"
-  fi
   say "hook.sh 已增加 gbos_cambridge 服务"
 fi
+boot_start_add gbos_cambridge || true
 
 # ---------- 5d. USB 外接存储：NVMe 安装时保留 vold 的 USB 规则 ----------
 # 原版 hook.sh 无条件把 /devices/*/usb* 的 voldmanaged=usb 规则从 fstab 里删掉（为了保护 USB 启动盘
 # 不被 vold 的 fsck_msdos 动）。在 NVMe/内置盘安装时这会让 Android 完全看不到外接 USB 存储。
 # 改成：只有真的从 USB 盘启动（STICK 非空，或 DEV 在 /sys 的 usb 路径下）才删规则，否则保留。
-if grep -q 'gbos_vold_usb_ok' "$HOOK"; then
-  say "hook.sh 已有 vold USB 规则判断，跳过"
+if grep -q 'gbos_vold_usb_ok' "$HOOK" || ( grep -q 'gbos_hide_boot_usb_from_vold' "$HOOK" && grep -q 'gbos_vold_boot_disk' "$HOOK" ); then
+  say "hook.sh 已有新版 vold USB 规则判断（gbos-x86 上游逻辑），跳过"
 elif ! grep -q 'voldmanaged=usb' "$HOOK"; then
   say "hook.sh 里没有 vold USB 相关代码，跳过 USB 外接存储修复"
 else
@@ -349,15 +362,9 @@ service gbos_captiveportal /system/bin/sh /postinstall/gbos/captive-portal.sh\
     seclabel u:r:shell:s0\
     oneshot\
 ' "$HOOK"
-  if grep -q '^    start gbos_cambridge$' "$HOOK"; then
-    sed -i '/^    start gbos_cambridge$/a\    start gbos_captiveportal' "$HOOK"
-  elif grep -q '^    start gbos_hdafix$' "$HOOK"; then
-    sed -i '/^    start gbos_hdafix$/a\    start gbos_captiveportal' "$HOOK"
-  else
-    sed -i '/^    start gbos_aidiag$/a\    start gbos_captiveportal' "$HOOK"
-  fi
   say "hook.sh 已增加 gbos_captiveportal 服务"
 fi
+boot_start_add gbos_captiveportal || true
 fi
 
 # ---------- 5g. 触摸板 IDC 写入方式修复（init 的 copy 拒绝 vfat 文件） ----------

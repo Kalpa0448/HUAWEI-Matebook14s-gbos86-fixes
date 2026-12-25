@@ -669,6 +669,13 @@ the same config too, or you get the same CRC mismatch.)
 
 ## Changelog
 
+### 2026-12-25
+- **Adapt to the gbOS 2026-12-24 system update** (GBOSSYS moved from `nvme0n1p2` 8G to `nvme0n1p6` 12G; new `hook.sh` already includes upstream vold USB logic; new kernel config adds `ACCESSIBILITY` / `SPEAKUP` / IPU6 etc.)
+- `install.sh`:
+  - the new hook.sh has no literal `    start gbos_aidiag` line, so the old `start` insertion silently failed -> added a `boot_start_add` helper (tries `start gbos_ksu` etc.) and it also adds the previously-missed `start gbos_hdafix` / `gbos_cambridge` / `gbos_captiveportal`
+  - step 5d now detects the upstream vold logic in the new hook.sh (`gbos_hide_boot_usb_from_vold`) and skips, instead of aborting the whole script on missing old text (which left the kernel step unexecuted -> droidspaces reported unsupported)
+- Rebuilt `kernel/BOOTX64.EFI` from the new config (stock new config + `SND_HDA_HWDEP`/`SND_HDA_RECONFIG` + `dsp_driver=1` + droidspaces options); `kernel/shipped_cmdline.txt` updated to the new cmdline (`loglevel=4`, `speakup.synth=soft` + `snd_intel_dspcfg.dsp_driver=1`); `gbos/modules` tree synced (450 .ko); `gbos/kmod/v4l2loopback.ko` rebuilt for the new kernel
+
 ### 2026-12-22
 - **Camera**: after the droidspaces kernel (config change -> `module_layout` CRC changed) the old `v4l2loopback.ko`
   failed to load (`disagrees about version of symbol module_layout`) -> camera bridge dead, camera unusable;
